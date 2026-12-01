@@ -417,14 +417,30 @@
 
         <hr class="divider" />
 
-        <!-- Calibre Sync & Audio Cache -->
+        <!-- Direct Cloud Sync (Google Drive) & Local / iCloud Folder -->
         <div class="form-group">
-          <label for="calibreDirInput">Calibre Library Folder (Windows / Pi)</label>
+          <label for="googleDriveUrlInput">☁️ Direct Google Drive Folder Sync</label>
           <div class="input-row">
-            <input type="text" id="calibreDirInput" placeholder="D:\Calibre ebook" />
+            <input type="text" id="googleDriveUrlInput" placeholder="https://drive.google.com/drive/folders/..." />
+            <button id="syncGdriveBtn" class="btn-secondary" type="button">☁️ Sync Drive</button>
+          </div>
+          <div class="form-hint">
+            Share your Google Drive books folder as <strong>Anyone with the link (Viewer)</strong> and paste the URL above. Works on Raspberry Pi, Mac &amp; Windows (no API key needed).
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="calibreDirInput">📁 Local / iCloud Drive / Calibre Folder</label>
+          <div class="input-row">
+            <input type="text" id="calibreDirInput" placeholder="e.g. G:\My Drive\Books or ~/Library/Mobile Documents/com~apple~CloudDocs/Books" />
             <button id="settingsSyncBtn" class="btn-secondary" type="button">↻ Sync Now</button>
           </div>
         </div>
+
+        <label class="checkbox-row">
+          <input type="checkbox" id="cloudAutoSyncToggle" />
+          <span>Auto-sync Cloud &amp; Library folders every 10 minutes</span>
+        </label>
 
         <div class="cache-panel">
           <div>

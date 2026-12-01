@@ -923,6 +923,10 @@
     document.getElementById('styleCustomInput').value = s.style || appState.stylePresets[0].style;
 
     document.getElementById('calibreDirInput').value = s.calibreDir || '';
+    const gdInput = document.getElementById('googleDriveUrlInput');
+    if (gdInput) gdInput.value = s.googleDriveUrl || '';
+    const autoSyncCb = document.getElementById('cloudAutoSyncToggle');
+    if (autoSyncCb) autoSyncCb.checked = Boolean(s.cloudAutoSync);
     document.getElementById('globalCacheStats').textContent =
       `${appState.cacheStats.fileCount} cached clips • ${appState.cacheStats.totalMB} MB`;
     const verBadge = document.getElementById('appVersionBadge');
@@ -1396,6 +1400,34 @@
   document.getElementById('syncCalibreBtn').addEventListener('click', syncCalibre);
   document.getElementById('settingsSyncBtn').addEventListener('click', syncCalibre);
 
+  document.getElementById('syncGdriveBtn')?.addEventListener('click', async () => {
+    const btn = document.getElementById('syncGdriveBtn');
+    const folderUrl = document.getElementById('googleDriveUrlInput').value.trim();
+    if (!folderUrl) {
+      showToast('Paste a Google Drive folder URL first.');
+      return;
+    }
+    const orig = btn.textContent;
+    btn.textContent = '⏳ Syncing...';
+    btn.disabled = true;
+    showToast('☁️ Scanning Google Drive folder for ebooks...', 6000);
+    try {
+      const res = await api('/api/cloud/sync-gdrive', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ folderUrl, profileId: activeProfileId })
+      });
+      await loadState();
+      const errNote = res.errors?.length ? ` (${res.errors.length} failed)` : '';
+      showToast(`☁️ Google Drive sync: ${res.added} added, ${res.skipped} already synced${errNote}.`, 5000);
+    } catch (err) {
+      showToast(err.message, 5500);
+    } finally {
+      btn.textContent = orig;
+      btn.disabled = false;
+    }
+  });
+
   // Settings Modal Wiring
   document.getElementById('openSettingsBtn').addEventListener('click', () => {
     populateSettingsUI();
@@ -1518,7 +1550,9 @@
       model: document.getElementById('modelSelect').value,
       voice: document.getElementById('voiceSelect').value,
       style: document.getElementById('styleCustomInput').value.trim(),
-      calibreDir: document.getElementById('calibreDirInput').value.trim()
+      calibreDir: document.getElementById('calibreDirInput').value.trim(),
+      googleDriveUrl: document.getElementById('googleDriveUrlInput')?.value.trim() || '',
+      cloudAutoSync: Boolean(document.getElementById('cloudAutoSyncToggle')?.checked)
     };
     const newKey = document.getElementById('apiKeyInput').value.trim();
     if (newKey) payload.apiKey = newKey;

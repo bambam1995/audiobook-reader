@@ -6,6 +6,7 @@ const crypto = require('crypto');
 const multer = require('multer');
 
 const { parseBookFile, syncCalibreDirectory } = require('./lib/bookParser');
+const { syncGoogleDriveFolder } = require('./lib/cloudSync');
 const {
   PREBUILT_VOICES,
   TTS_MODELS,
@@ -84,7 +85,9 @@ function getInitialSeedState() {
       style: STYLE_PRESETS[0].style,
       playbackRate: 1.0,
       autoScroll: true,
-      calibreDir: DEFAULT_CALIBRE_DIR
+      calibreDir: DEFAULT_CALIBRE_DIR,
+      googleDriveUrl: '',
+      cloudAutoSync: false
     },
     profiles: [getDefaultProfile()],
     profileState: {
@@ -401,6 +404,12 @@ app.post('/api/settings', (req, res) => {
   }
   if (typeof body.calibreDir === 'string' && body.calibreDir.trim()) {
     db.settings.calibreDir = body.calibreDir.trim();
+  }
+  if (typeof body.googleDriveUrl === 'string') {
+    db.settings.googleDriveUrl = body.googleDriveUrl.trim();
+  }
+  if (typeof body.cloudAutoSync === 'boolean') {
+    db.settings.cloudAutoSync = body.cloudAutoSync;
   }
   saveDb();
 
@@ -958,6 +967,94 @@ app.post('/api/calibre/sync', async (req, res) => {
     res.status(500).json({ error: err.message });
   }
 });
+
+// Direct Cloud Sync: Google Drive Folder
+app.post('/api/cloud/sync-gdrive', async (req, res) => {
+  try {
+    const folderUrl = (req.body?.folderUrl || db.settings.googleDriveUrl || '').trim();
+    if (!folderUrl) {
+      return res.status(400).json({ error: 'Enter a Google Drive folder URL first.' });
+    }
+    if (req.body?.folderUrl && req.body.folderUrl.trim() !== db.settings.googleDriveUrl) {
+      db.settings.googleDriveUrl = req.body.folderUrl.trim();
+      saveDb();
+    }
+
+    const targetProfile = req.body?.profileId;
+    const defaultProfileId = (targetProfile && targetProfile !== 'all' && db.profiles.some(p => p.id === targetProfile))
+      ? targetProfile
+      : (db.profiles[0]?.id || 'main');
+
+    const result = await syncGoogleDriveFolder({
+      folderUrl,
+      apiKey: getEffectiveApiKey(),
+      booksContentDir: BOOKS_CONTENT_DIR,
+      coversDir: COVERS_DIR,
+      tempDir: UPLOADS_DIR,
+      existingBooks: db.books,
+      defaultProfileId
+    });
+
+    if (result.books.length > 0) {
+      db.books.push(...result.books);
+      db.books.sort((a, b) => a.title.localeCompare(b.title));
+      saveDb();
+    }
+
+    res.json({
+      ok: true,
+      found: result.found,
+      added: result.added,
+      skipped: result.skipped,
+      errors: result.errors,
+      totalBooks: db.books.length
+    });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+// Background auto-sync scheduler (checks Google Drive & local/iCloud folder every 10 min if enabled)
+async function runScheduledCloudSync() {
+  if (!db.settings.cloudAutoSync) return;
+  const primaryProfile = db.profiles[0]?.id || 'main';
+  try {
+    if (db.settings.googleDriveUrl) {
+      const r = await syncGoogleDriveFolder({
+        folderUrl: db.settings.googleDriveUrl,
+        apiKey: getEffectiveApiKey(),
+        booksContentDir: BOOKS_CONTENT_DIR,
+        coversDir: COVERS_DIR,
+        tempDir: UPLOADS_DIR,
+        existingBooks: db.books,
+        defaultProfileId: primaryProfile
+      });
+      if (r.books.length > 0) {
+        db.books.push(...r.books);
+        db.books.sort((a, b) => a.title.localeCompare(b.title));
+        saveDb();
+        console.log(`☁️ Auto-synced ${r.added} new book(s) from Google Drive.`);
+      }
+    }
+    if (db.settings.calibreDir && fs.existsSync(db.settings.calibreDir)) {
+      const r = await syncCalibreDirectory(db.settings.calibreDir, {
+        booksContentDir: BOOKS_CONTENT_DIR,
+        coversDir: COVERS_DIR,
+        existingBooks: db.books
+      });
+      if (r.books.length > 0) {
+        for (const b of r.books) b.profileIds = [primaryProfile];
+        db.books.push(...r.books);
+        db.books.sort((a, b) => a.title.localeCompare(b.title));
+        saveDb();
+        console.log(`📁 Auto-synced ${r.added} new book(s) from local/iCloud folder.`);
+      }
+    }
+  } catch (err) {
+    console.warn('⚠️ Scheduled cloud sync warning:', err.message);
+  }
+}
+setInterval(runScheduledCloudSync, 10 * 60 * 1000);
 
 // Audio Cache Management
 app.post('/api/cache/clear', (req, res) => {
