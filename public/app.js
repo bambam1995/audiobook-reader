@@ -1600,6 +1600,18 @@
     showToast('Audio cache cleared.');
   });
 
+  document.getElementById('dedupeBooksBtn')?.addEventListener('click', async () => {
+    try {
+      const res = await api('/api/books/deduplicate', { method: 'POST' });
+      await loadState();
+      showToast(res.removed > 0
+        ? `🧹 Removed ${res.removed} duplicate book${res.removed === 1 ? '' : 's'} (${res.totalBooks} unique books kept)!`
+        : `✅ No duplicates found (${res.totalBooks} unique books).`, 4500);
+    } catch (err) {
+      showToast(err.message, 4000);
+    }
+  });
+
   document.getElementById('exportBackupBtn').addEventListener('click', () => {
     window.location.href = '/api/export-backup';
   });

@@ -1060,6 +1060,50 @@ async function runScheduledCloudSync() {
 }
 setInterval(runScheduledCloudSync, 10 * 60 * 1000);
 
+// Deduplicate books by normalized title + author (merges profileIds, preserves progress & covers)
+app.post('/api/books/deduplicate', (req, res) => {
+  const normKey = (t, a) => `${String(t || '').toLowerCase().replace(/[^a-z0-9]/g, '')}||${String(a || '').toLowerCase().replace(/[^a-z0-9]/g, '')}`;
+  const byKey = new Map();
+  const removedIds = [];
+
+  // Prefer keeping books that already have progress, cover art, or were added earlier
+  const hasAnyProgress = (bookId) => Object.values(db.profileState || {}).some(ps => ps.progress?.[bookId]);
+
+  for (const book of db.books) {
+    const key = normKey(book.title, book.author);
+    if (!byKey.has(key)) {
+      byKey.set(key, book);
+    } else {
+      const existing = byKey.get(key);
+      const existingScore = (hasAnyProgress(existing.id) ? 4 : 0) + (existing.coverUrl ? 2 : 0) + (existing.source === 'calibre' ? 1 : 0);
+      const newScore = (hasAnyProgress(book.id) ? 4 : 0) + (book.coverUrl ? 2 : 0) + (book.source === 'calibre' ? 1 : 0);
+
+      const keep = newScore > existingScore ? book : existing;
+      const drop = newScore > existingScore ? existing : book;
+
+      // Merge profileIds so no profile loses access
+      keep.profileIds = [...new Set([...(keep.profileIds || []), ...(drop.profileIds || [])])];
+      byKey.set(key, keep);
+      removedIds.push(drop.id);
+    }
+  }
+
+  for (const dropId of removedIds) {
+    try { fs.unlinkSync(path.join(BOOKS_CONTENT_DIR, `${dropId}.json`)); } catch { /* ignore */ }
+    clearAudioCache(AUDIO_CACHE_DIR, dropId);
+    for (const pid of Object.keys(db.profileState || {})) {
+      delete db.profileState[pid].progress?.[dropId];
+      delete db.profileState[pid].bookmarks?.[dropId];
+      if (db.profileState[pid].lastBookId === dropId) db.profileState[pid].lastBookId = null;
+    }
+  }
+
+  db.books = [...byKey.values()].sort((a, b) => a.title.localeCompare(b.title));
+  saveDb();
+
+  res.json({ ok: true, removed: removedIds.length, totalBooks: db.books.length });
+});
+
 // Audio Cache Management
 app.post('/api/cache/clear', (req, res) => {
   const bookId = req.body?.bookId || null;
