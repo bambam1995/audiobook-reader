@@ -1,4 +1,4 @@
-const { app, BrowserWindow, shell, Menu, dialog } = require('electron');
+const { app, BrowserWindow, shell, Menu, dialog, ipcMain } = require('electron');
 const path = require('path');
 const https = require('https');
 const { autoUpdater } = require('electron-updater');
@@ -16,6 +16,22 @@ let mainWindow = null;
 let httpServer = null;
 let serverUrl = null;
 let isManualUpdateCheck = false;
+
+let updateState = {
+  status: 'idle', // 'idle' | 'checking' | 'available' | 'downloading' | 'ready'
+  currentVersion: app.getVersion(),
+  version: null,
+  percent: 0,
+  downloadUrl: null,
+  platform: process.platform
+};
+
+function broadcastUpdateState(patch = {}) {
+  updateState = { ...updateState, ...patch, currentVersion: app.getVersion(), platform: process.platform };
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('updater:status', updateState);
+  }
+}
 
 function compareSemver(a, b) {
   const pa = String(a).replace(/^v/i, '').split('.').map(n => parseInt(n, 10) || 0);
@@ -66,6 +82,7 @@ function fetchLatestGithubRelease() {
 
 async function checkMacUpdate(manual = false) {
   try {
+    broadcastUpdateState({ status: 'checking' });
     const release = await fetchLatestGithubRelease();
     const latestVersion = (release.tag_name || '').replace(/^v/i, '');
     const currentVersion = app.getVersion();
@@ -78,27 +95,35 @@ async function checkMacUpdate(manual = false) {
         assets.find(a => a.name.endsWith('.dmg'));
       const downloadUrl = dmgAsset ? dmgAsset.browser_download_url : release.html_url;
 
-      const { response } = await dialog.showMessageBox(mainWindow, {
-        type: 'info',
-        title: 'Update Available',
-        message: `AudioRead v${latestVersion} is available!`,
-        detail: `You are currently on v${currentVersion}. Download the new Mac installer and drag AudioRead into Applications to update (your books and reading progress will stay safe).`,
-        buttons: ['Download Update', 'Later'],
-        defaultId: 0,
-        cancelId: 1
-      });
-      if (response === 0 && downloadUrl) {
-        shell.openExternal(downloadUrl);
+      broadcastUpdateState({ status: 'available', version: latestVersion, downloadUrl });
+
+      if (manual) {
+        const { response } = await dialog.showMessageBox(mainWindow, {
+          type: 'info',
+          title: 'Update Available',
+          message: `AudioRead v${latestVersion} is available!`,
+          detail: `You are currently on v${currentVersion}. Click Download Update to get the new Mac installer (your books and reading progress will stay safe).`,
+          buttons: ['Download Update', 'Not Now'],
+          defaultId: 0,
+          cancelId: 1
+        });
+        if (response === 0 && downloadUrl) {
+          shell.openExternal(downloadUrl);
+        }
       }
-    } else if (manual) {
-      await dialog.showMessageBox(mainWindow, {
-        type: 'info',
-        title: 'No Updates Available',
-        message: `AudioRead v${currentVersion} is up to date.`
-      });
+    } else {
+      broadcastUpdateState({ status: 'idle', version: null, downloadUrl: null });
+      if (manual) {
+        await dialog.showMessageBox(mainWindow, {
+          type: 'info',
+          title: 'No Updates Available',
+          message: `AudioRead v${currentVersion} is up to date.`
+        });
+      }
     }
   } catch (err) {
     console.warn('[Updater] Mac check skipped:', err.message);
+    broadcastUpdateState({ status: 'idle' });
     if (manual) {
       await dialog.showMessageBox(mainWindow, {
         type: 'warning',
@@ -114,62 +139,70 @@ function setupAutoUpdater() {
   if (!app.isPackaged) return;
 
   if (process.platform === 'win32') {
-    autoUpdater.autoDownload = true;
-    autoUpdater.autoInstallOnAppQuit = true;
+    // 100% opt-in: NEVER download or install unless the user clicks the Update button
+    autoUpdater.autoDownload = false;
+    autoUpdater.autoInstallOnAppQuit = false;
 
     autoUpdater.on('update-available', (info) => {
-      console.log(`[Updater] Downloading v${info.version}...`);
+      console.log(`[Updater] Update v${info.version} available (waiting for user opt-in).`);
+      broadcastUpdateState({ status: 'available', version: info.version, percent: 0 });
       if (isManualUpdateCheck) {
+        isManualUpdateCheck = false;
         dialog.showMessageBox(mainWindow, {
           type: 'info',
-          title: 'Downloading Update',
-          message: `AudioRead v${info.version} is downloading in the background.`,
-          detail: 'You will be prompted to restart once it finishes.'
+          title: 'Update Available',
+          message: `AudioRead v${info.version} is available!`,
+          detail: 'Would you like to download it now, or skip for later?',
+          buttons: ['Download Update', 'Not Now'],
+          defaultId: 0,
+          cancelId: 1
+        }).then(({ response }) => {
+          if (response === 0) {
+            broadcastUpdateState({ status: 'downloading', percent: 0 });
+            autoUpdater.downloadUpdate().catch(() => {});
+          }
         });
-        isManualUpdateCheck = false;
       }
     });
 
     autoUpdater.on('update-not-available', () => {
+      broadcastUpdateState({ status: 'idle', version: null, percent: 0 });
       if (isManualUpdateCheck) {
+        isManualUpdateCheck = false;
         dialog.showMessageBox(mainWindow, {
           type: 'info',
           title: 'No Updates Available',
           message: `AudioRead v${app.getVersion()} is up to date.`
         });
-        isManualUpdateCheck = false;
       }
     });
 
-    autoUpdater.on('update-downloaded', async (info) => {
-      const { response } = await dialog.showMessageBox(mainWindow, {
-        type: 'info',
-        title: 'Update Ready to Install',
-        message: `AudioRead v${info.version} has been downloaded.`,
-        detail: 'Restart AudioRead now to apply the update? All your books, bookmarks, and settings will be preserved.',
-        buttons: ['Restart & Install', 'Later'],
-        defaultId: 0,
-        cancelId: 1
+    autoUpdater.on('download-progress', (progress) => {
+      broadcastUpdateState({
+        status: 'downloading',
+        percent: Math.round(progress.percent || 0)
       });
-      if (response === 0) {
-        autoUpdater.quitAndInstall(false, true);
-      }
+    });
+
+    autoUpdater.on('update-downloaded', (info) => {
+      broadcastUpdateState({ status: 'ready', version: info.version, percent: 100 });
     });
 
     autoUpdater.on('error', (err) => {
-      console.warn('[Updater] Windows auto-update check skipped:', err.message);
+      console.warn('[Updater] Windows update check skipped:', err.message);
+      broadcastUpdateState({ status: updateState.version ? 'available' : 'idle', percent: 0 });
       if (isManualUpdateCheck) {
+        isManualUpdateCheck = false;
         dialog.showMessageBox(mainWindow, {
           type: 'warning',
           title: 'Update Check Unavailable',
           message: 'Could not check for updates right now.',
           detail: 'Make sure you are connected to the internet and the release repository is accessible.'
         });
-        isManualUpdateCheck = false;
       }
     });
 
-    // Quietly check for updates 5 seconds after launch
+    // Quietly check (no download, no popup) 5 seconds after launch so the header button lights up if available
     setTimeout(() => {
       isManualUpdateCheck = false;
       autoUpdater.checkForUpdates().catch(() => {});
@@ -186,7 +219,7 @@ function triggerManualUpdateCheck() {
     dialog.showMessageBox(mainWindow, {
       type: 'info',
       title: 'Development Mode',
-      message: 'Auto-updates only run in the installed desktop app.'
+      message: 'Update checks only run in the installed desktop app.'
     });
     return;
   }
@@ -196,6 +229,38 @@ function triggerManualUpdateCheck() {
   } else if (process.platform === 'darwin') {
     checkMacUpdate(true);
   }
+}
+
+function registerUpdaterIpc() {
+  ipcMain.handle('updater:get-state', () => updateState);
+
+  ipcMain.handle('updater:check', async () => {
+    triggerManualUpdateCheck();
+    return updateState;
+  });
+
+  ipcMain.handle('updater:download', async () => {
+    if (!app.isPackaged) return updateState;
+    if (process.platform === 'win32') {
+      if (updateState.status === 'available') {
+        broadcastUpdateState({ status: 'downloading', percent: 0 });
+        autoUpdater.downloadUpdate().catch((err) => {
+          console.warn('[Updater] Download failed:', err.message);
+          broadcastUpdateState({ status: 'available', percent: 0 });
+        });
+      }
+    } else if (process.platform === 'darwin' && updateState.downloadUrl) {
+      shell.openExternal(updateState.downloadUrl);
+    }
+    return updateState;
+  });
+
+  ipcMain.handle('updater:install', async () => {
+    if (process.platform === 'win32' && updateState.status === 'ready') {
+      autoUpdater.quitAndInstall(false, true);
+    }
+    return updateState;
+  });
 }
 
 async function startEmbeddedServer() {
@@ -222,6 +287,7 @@ function createWindow(url) {
     autoHideMenuBar: true,
     show: false,
     webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true
@@ -329,6 +395,7 @@ app.on('second-instance', () => {
 
 app.whenReady().then(async () => {
   setupAppMenu();
+  registerUpdaterIpc();
   const url = await startEmbeddedServer();
   createWindow(url);
   setupAutoUpdater();

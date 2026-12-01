@@ -1602,6 +1602,55 @@
     }
   });
 
+  // Desktop App Opt-In Update Button (Electron only)
+  if (window.desktopUpdater) {
+    const updateBtn = document.getElementById('appUpdateBtn');
+    const updateText = document.getElementById('appUpdateText');
+    let latestUpdateState = null;
+
+    const renderUpdateBtn = (st) => {
+      latestUpdateState = st;
+      if (!updateBtn || !updateText) return;
+      if (!st || st.status === 'idle' || st.status === 'checking') {
+        updateBtn.classList.add('hidden');
+        updateBtn.classList.remove('ready');
+        updateBtn.disabled = false;
+        return;
+      }
+      updateBtn.classList.remove('hidden');
+      if (st.status === 'available') {
+        updateBtn.classList.remove('ready');
+        updateBtn.disabled = false;
+        updateText.textContent = `Update v${st.version}`;
+        updateBtn.title = `Click to download AudioRead v${st.version} (optional — your books stay safe)`;
+      } else if (st.status === 'downloading') {
+        updateBtn.classList.remove('ready');
+        updateBtn.disabled = true;
+        updateText.textContent = `Downloading ${st.percent || 0}%`;
+        updateBtn.title = `Downloading AudioRead v${st.version}...`;
+      } else if (st.status === 'ready') {
+        updateBtn.classList.add('ready');
+        updateBtn.disabled = false;
+        updateText.textContent = `Restart to Update`;
+        updateBtn.title = `AudioRead v${st.version} is ready — click to restart and install`;
+      }
+    };
+
+    if (updateBtn) {
+      updateBtn.addEventListener('click', () => {
+        if (!latestUpdateState) return;
+        if (latestUpdateState.status === 'available') {
+          window.desktopUpdater.downloadUpdate();
+        } else if (latestUpdateState.status === 'ready') {
+          window.desktopUpdater.installUpdate();
+        }
+      });
+    }
+
+    window.desktopUpdater.onStatus(renderUpdateBtn);
+    window.desktopUpdater.getState().then(renderUpdateBtn).catch(() => {});
+  }
+
   // Boot!
   loadState().catch(err => showToast(`Failed to load app: ${err.message}`, 6000));
 })();

@@ -97,6 +97,24 @@ a { color: var(--sky); }
   gap: 8px;
 }
 
+.update-pill {
+  background: rgba(245, 158, 11, 0.16) !important;
+  border: 1px solid rgba(245, 158, 11, 0.55) !important;
+  color: #fbbf24 !important;
+  font-weight: 600;
+}
+.update-pill:hover {
+  background: rgba(245, 158, 11, 0.28) !important;
+}
+.update-pill.ready {
+  background: rgba(16, 185, 129, 0.18) !important;
+  border-color: rgba(16, 185, 129, 0.6) !important;
+  color: #34d399 !important;
+}
+.update-pill.ready:hover {
+  background: rgba(16, 185, 129, 0.3) !important;
+}
+
 /* Buttons */
 button, .icon-btn, label.btn-secondary {
   font-family: inherit;

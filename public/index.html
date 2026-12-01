@@ -9,7 +9,7 @@
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" href="/icon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="/icon.svg" />
-  <title>Brookshire AudioRead — Remote Audiobook Reader</title>
+  <title>AudioRead — Private Audiobook Reader</title>
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
@@ -19,7 +19,7 @@
       <div class="brand" id="brandHomeBtn" title="Back to Library">
         <div class="brand-icon">🎧</div>
         <div class="brand-text">
-          <h1>Brookshire AudioRead</h1>
+          <h1>AudioRead</h1>
           <span class="brand-sub">Remote AI Audiobook Hub</span>
         </div>
       </div>
@@ -42,6 +42,10 @@
         <button id="syncCalibreBtn" class="icon-btn" title="Sync books from Calibre library">
           <span>↻</span>
           <span class="btn-label">Sync</span>
+        </button>
+        <button id="appUpdateBtn" class="pill-btn update-pill hidden" title="A new version of AudioRead is available">
+          <span>⬆</span>
+          <span id="appUpdateText">Update</span>
         </button>
         <button id="openSettingsBtn" class="icon-btn" title="Voice & App Settings">
           <span>⚙</span>
