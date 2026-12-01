@@ -26,7 +26,7 @@ jobs:
               dist/*.exe
               dist/*.blockmap
               dist/latest.yml
-          - os: macos-15
+          - os: macos-15-intel
             os_label: macOS (.dmg)
             build_cmd: npm run build:mac
             artifact_name: AudioRead-Mac-Installer
