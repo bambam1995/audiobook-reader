@@ -1,0 +1,458 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b0f19" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="/icon.svg" />
+  <title>Brookshire AudioRead — Remote Audiobook Reader</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div id="app">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="brand" id="brandHomeBtn" title="Back to Library">
+        <div class="brand-icon">🎧</div>
+        <div class="brand-text">
+          <h1>Brookshire AudioRead</h1>
+          <span class="brand-sub">Remote AI Audiobook Hub</span>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <button id="profileSwitcherBtn" class="pill-btn profile-pill" title="Switch or Manage Profiles">
+          <span id="activeProfileAvatar">🎧</span>
+          <span id="activeProfileName">Main Library</span>
+          <span class="caret">▾</span>
+        </button>
+        <button id="apiStatusPill" class="pill-btn pill-warn" title="Voice & Engine Settings">
+          <span class="dot"></span>
+          <span id="apiStatusText">Free Neural</span>
+        </button>
+        <label class="icon-btn" title="Upload EPUB, PDF, or TXT" for="uploadBookInput">
+          <span>＋</span>
+          <span class="btn-label">Upload</span>
+          <input type="file" id="uploadBookInput" accept=".epub,.pdf,.txt,.md" hidden />
+        </label>
+        <button id="syncCalibreBtn" class="icon-btn" title="Sync books from Calibre library">
+          <span>↻</span>
+          <span class="btn-label">Sync</span>
+        </button>
+        <button id="openSettingsBtn" class="icon-btn" title="Voice & App Settings">
+          <span>⚙</span>
+          <span class="btn-label">Settings</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- LIBRARY VIEW -->
+    <main id="libraryView" class="view active">
+      <!-- Continue Listening Banner -->
+      <section id="continueCard" class="continue-card hidden">
+        <div class="continue-cover-wrap">
+          <img id="continueCover" src="" alt="Cover" class="continue-cover" />
+        </div>
+        <div class="continue-info">
+          <span class="eyebrow">CONTINUE LISTENING</span>
+          <h2 id="continueTitle">Book Title</h2>
+          <p id="continueAuthor" class="muted">Author</p>
+          <p id="continueChapter" class="continue-chapter">Chapter 1</p>
+          <div class="progress-track">
+            <div id="continueProgressBar" class="progress-fill" style="width: 0%"></div>
+          </div>
+          <div class="continue-actions">
+            <button id="continuePlayBtn" class="btn-primary">▶ Resume Listening</button>
+            <span id="continuePercent" class="muted-sm">0% complete</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Search & Filter Bar -->
+      <section class="library-controls">
+        <div class="search-wrap">
+          <span class="search-icon">🔍</span>
+          <input type="search" id="searchInput" placeholder="Search title or author..." autocomplete="off" />
+        </div>
+        <select id="authorFilter" class="dark-select" aria-label="Filter by Author">
+          <option value="">All Authors</option>
+        </select>
+        <div class="lib-count" id="libraryCount">0 books</div>
+      </section>
+
+      <!-- Book Grid -->
+      <section id="bookGrid" class="book-grid"></section>
+
+      <!-- Empty State -->
+      <section id="emptyLibrary" class="empty-state hidden">
+        <div class="empty-icon">📚</div>
+        <h3>No ebooks loaded yet</h3>
+        <p>Click <strong>Sync</strong> to import your Calibre library or <strong>Upload</strong> any EPUB, PDF, or TXT file.</p>
+      </section>
+    </main>
+
+    <!-- PLAYER & READ-ALONG VIEW -->
+    <main id="playerView" class="view">
+      <div class="player-nav">
+        <button id="backToLibraryBtn" class="btn-ghost">← Library</button>
+        <!-- Mobile Segmented Switcher (hidden on desktop) -->
+        <div class="mobile-mode-switch" role="tablist" aria-label="Player View Mode">
+          <button id="modePlayerBtn" class="mode-tab active" data-mode="player">🎧 Player</button>
+          <button id="modeReadBtn" class="mode-tab" data-mode="read">📖 Read</button>
+        </div>
+        <div class="player-nav-right">
+          <button id="playerProfilesBtn" class="btn-ghost" title="Assign book to profiles">👤</button>
+          <button id="openChaptersBtn" class="btn-ghost" title="Chapters & Bookmarks">☰ <span class="nav-label">Chapters</span></button>
+          <button id="deleteBookBtn" class="btn-ghost btn-danger-text" title="Remove book from library">🗑</button>
+        </div>
+      </div>
+
+      <div id="playerLayout" class="player-layout mobile-mode-player">
+        <!-- Left Column: Audible-style Player -->
+        <section class="player-card">
+          <div class="player-cover-stage">
+            <div class="cover-frame" id="playerCoverFrame">
+              <img id="playerCoverImg" src="" alt="Book Cover" />
+              <div id="playerCoverFallback" class="cover-fallback hidden"></div>
+            </div>
+            <div class="player-meta">
+              <h2 id="playerBookTitle">Book Title</h2>
+              <p id="playerBookAuthor" class="muted">Author</p>
+              <button id="chapterPillBtn" class="chapter-pill">
+                <span id="playerChapterTitle">Chapter 1</span>
+                <span>▾</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Audio Progress Scrubber -->
+          <div class="scrubber-section">
+            <input type="range" id="audioScrubber" min="0" max="100" value="0" step="0.1" />
+            <div class="scrubber-times">
+              <span id="timeElapsed">0:00</span>
+              <span id="passageIndicator" class="passage-badge">Passage 1 / 1</span>
+              <span id="timeDuration">0:00</span>
+            </div>
+          </div>
+
+          <!-- Status Banner -->
+          <div id="ttsStatusBar" class="tts-status-bar hidden">
+            <span class="spinner"></span>
+            <span id="ttsStatusText">Generating studio voice with Gemini 3.8...</span>
+          </div>
+
+          <!-- Main Transport Controls -->
+          <div class="transport">
+            <button id="prevChunkBtn" class="ctrl-btn" title="Previous Passage">⏮</button>
+            <button id="rewindBtn" class="ctrl-btn ctrl-skip" title="Rewind 15s">↺<span>15</span></button>
+            <button id="playPauseBtn" class="ctrl-play" title="Play / Pause">
+              <span id="playPauseIcon">▶</span>
+            </button>
+            <button id="forwardBtn" class="ctrl-btn ctrl-skip" title="Forward 30s">↻<span>30</span></button>
+            <button id="nextChunkBtn" class="ctrl-btn" title="Next Passage">⏭</button>
+          </div>
+
+          <!-- Secondary Controls Row -->
+          <div class="secondary-controls">
+            <button id="speedBtn" class="chip-btn" title="Playback Speed">1.0x</button>
+            <button id="sleepBtn" class="chip-btn" title="Sleep Timer">🌙 Off</button>
+            <button id="voiceQuickBtn" class="chip-btn" title="Change Voice">🎙 Andrew</button>
+            <button id="addBookmarkBtn" class="chip-btn" title="Bookmark this spot">🔖 Save</button>
+          </div>
+
+          <!-- Mobile Now-Reading Snippet (tap to switch to Read-Along) -->
+          <button id="mobileSnippetCard" class="mobile-snippet-card" type="button">
+            <div class="mobile-snippet-head">
+              <span class="eyebrow">NOW READING</span>
+              <span class="muted-sm">Tap for full text →</span>
+            </div>
+            <p id="mobileSnippetText" class="mobile-snippet-text">Tap Play to begin listening...</p>
+          </button>
+
+          <!-- Pre-generate Chapter Bar -->
+          <div class="pregen-box">
+            <div class="pregen-header">
+              <div>
+                <div class="pregen-title">Smart Audio Cache</div>
+                <div id="cacheChapterStats" class="muted-sm">0 / 0 passages cached</div>
+              </div>
+              <button id="pregenChapterBtn" class="btn-secondary-sm">⚡ Pre-generate Chapter</button>
+            </div>
+            <div id="pregenProgressWrap" class="pregen-progress hidden">
+              <div class="progress-track">
+                <div id="pregenProgressBar" class="progress-fill accent-emerald" style="width: 0%"></div>
+              </div>
+              <div class="pregen-progress-row">
+                <span id="pregenStatusLabel" class="muted-sm">Caching...</span>
+                <button id="cancelPregenBtn" class="link-btn">Cancel</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Right Column: Interactive Read-Along Book Page -->
+        <section class="readalong-card">
+          <div class="readalong-header">
+            <div>
+              <span class="eyebrow" id="readalongPageEyebrow">BOOK PAGE 1</span>
+              <h3 id="readalongChapterTitle">Chapter Text</h3>
+            </div>
+            <div class="readalong-tools">
+              <button id="pageModeToggleBtn" class="mini-btn active" title="Toggle Book Page vs Continuous Scroll">📖 Pages</button>
+              <button id="fontDownBtn" class="mini-btn" title="Smaller text">A-</button>
+              <button id="fontUpBtn" class="mini-btn" title="Larger text">A+</button>
+              <button id="autoScrollBtn" class="mini-btn active" title="Auto-follow active passage">Follow</button>
+            </div>
+          </div>
+
+          <div id="bookPageFrame" class="book-page-frame">
+            <div class="book-running-header">
+              <span id="runningBookTitle">Book Title</span>
+              <span id="runningChapterTitle">Chapter 1</span>
+            </div>
+            <div id="transcriptContainer" class="transcript-list book-page-body"></div>
+            <div id="bookPageFooter" class="book-page-footer">
+              <button id="prevPageBtn" class="btn-ghost">‹ Prev Page</button>
+              <span id="pageNumberFooter" class="page-folio">Page 1 of 1</span>
+              <button id="nextPageBtn" class="btn-ghost">Next Page ›</button>
+            </div>
+          </div>
+
+          <div class="chapter-footer-nav">
+            <button id="prevChapterBtn" class="btn-ghost">← Prev Chapter</button>
+            <button id="nextChapterBtn" class="btn-primary">Next Chapter →</button>
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <!-- STICKY MINI PLAYER (shown in Library view when a book is loaded) -->
+    <div id="miniPlayer" class="mini-player hidden">
+      <div class="mini-player-left" id="miniPlayerOpen">
+        <img id="miniCover" src="" alt="" class="mini-cover" />
+        <div class="mini-info">
+          <div id="miniTitle" class="mini-title">Book Title</div>
+          <div id="miniSub" class="mini-sub">Chapter 1</div>
+        </div>
+      </div>
+      <div class="mini-controls">
+        <button id="miniRewindBtn" class="mini-ctrl" title="-15s">↺15</button>
+        <button id="miniPlayBtn" class="mini-ctrl mini-play" title="Play / Pause">▶</button>
+        <button id="miniForwardBtn" class="mini-ctrl" title="+30s">↻30</button>
+      </div>
+    </div>
+
+    <!-- MOBILE READ-ALONG DOCK (shown when in Read tab on phone) -->
+    <div id="readDock" class="read-dock hidden">
+      <button id="dockPrevBtn" class="dock-btn" title="Previous Passage">⏮</button>
+      <button id="dockRewindBtn" class="dock-btn" title="-15s">↺15</button>
+      <button id="dockPlayBtn" class="dock-play" title="Play / Pause">▶</button>
+      <button id="dockForwardBtn" class="dock-btn" title="+30s">↻30</button>
+      <button id="dockNextBtn" class="dock-btn" title="Next Passage">⏭</button>
+    </div>
+  </div>
+
+  <!-- PROFILES MODAL -->
+  <div id="profilesModal" class="modal-backdrop hidden">
+    <div class="modal-panel">
+      <div class="modal-header">
+        <h3>👤 Profiles</h3>
+        <button class="close-modal" data-close="profilesModal">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="eyebrow">SELECT ACTIVE PROFILE</div>
+        <div id="profilesList" class="profiles-grid"></div>
+
+        <hr class="divider" />
+
+        <div class="eyebrow">CREATE NEW PROFILE</div>
+        <div class="form-group">
+          <label for="newProfileName">Profile Name</label>
+          <input type="text" id="newProfileName" placeholder="e.g. Kids, Mom, Bible Study, Fiction..." maxlength="40" />
+        </div>
+        <div class="form-group">
+          <label>Avatar</label>
+          <div id="avatarPicker" class="emoji-picker">
+            <button type="button" class="emoji-opt active" data-emoji="🎧">🎧</button>
+            <button type="button" class="emoji-opt" data-emoji="📚">📚</button>
+            <button type="button" class="emoji-opt" data-emoji="📖">📖</button>
+            <button type="button" class="emoji-opt" data-emoji="👑">👑</button>
+            <button type="button" class="emoji-opt" data-emoji="🦁">🦁</button>
+            <button type="button" class="emoji-opt" data-emoji="🌸">🌸</button>
+            <button type="button" class="emoji-opt" data-emoji="🚀">🚀</button>
+            <button type="button" class="emoji-opt" data-emoji="⭐">⭐</button>
+            <button type="button" class="emoji-opt" data-emoji="🧠">🧠</button>
+            <button type="button" class="emoji-opt" data-emoji="🎸">🎸</button>
+          </div>
+        </div>
+        <label class="checkbox-row">
+          <input type="checkbox" id="newProfileCopyBooks" />
+          <span>Load all existing library books into this profile</span>
+        </label>
+        <button id="createProfileBtn" class="btn-primary" type="button">＋ Create Profile</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ASSIGN BOOK TO PROFILES MODAL -->
+  <div id="assignBookModal" class="modal-backdrop hidden">
+    <div class="modal-panel">
+      <div class="modal-header">
+        <h3>📚 Load Book into Profiles</h3>
+        <button class="close-modal" data-close="assignBookModal">✕</button>
+      </div>
+      <div class="modal-body">
+        <div id="assignBookTitle" class="assign-book-title">Book Title</div>
+        <div class="muted-sm">Choose which profiles should see this book in their library:</div>
+        <div id="assignProfilesList" class="assign-list"></div>
+        <button id="saveAssignProfilesBtn" class="btn-primary" type="button">💾 Save Book Profiles</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- CHAPTERS & BOOKMARKS DRAWER -->
+  <div id="chaptersModal" class="modal-backdrop hidden">
+    <div class="modal-panel drawer-panel">
+      <div class="modal-header">
+        <h3>Navigation</h3>
+        <button class="close-modal" data-close="chaptersModal">✕</button>
+      </div>
+      <div class="drawer-tabs">
+        <button class="tab-btn active" data-tab="chaptersTab">Chapters</button>
+        <button class="tab-btn" data-tab="bookmarksTab">Bookmarks</button>
+      </div>
+      <div id="chaptersTab" class="tab-pane active">
+        <div id="chaptersList" class="drawer-list"></div>
+      </div>
+      <div id="bookmarksTab" class="tab-pane">
+        <div id="bookmarksList" class="drawer-list"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- VOICE STUDIO & SETTINGS MODAL -->
+  <div id="settingsModal" class="modal-backdrop hidden">
+    <div class="modal-panel settings-panel">
+      <div class="modal-header">
+        <h3>🎙 Voice Studio & Settings</h3>
+        <button class="close-modal" data-close="settingsModal">✕</button>
+      </div>
+
+      <div class="modal-body">
+        <!-- Voice Engine Switcher -->
+        <div class="form-group">
+          <label for="engineSelect">Voice Engine</label>
+          <select id="engineSelect" class="dark-select full-width">
+            <option value="edge">Microsoft Edge Neural TTS — Free Forever ($0, No API Key, 300+ Voices)</option>
+            <option value="gemini">Google Gemini 3.8 TTS — Studio AI Voices (Requires Gemini API Key)</option>
+          </select>
+        </div>
+
+        <!-- EDGE TTS SECTION (FREE FOREVER) -->
+        <div id="edgeSettingsSection">
+          <div class="form-group">
+            <div class="label-row">
+              <label for="edgeVoiceSelect">Narrator Voice (Free Forever)</label>
+              <button id="loadAllEdgeVoicesBtn" class="link-btn" type="button">+ Load All 318 Edge Voices</button>
+            </div>
+            <select id="edgeVoiceSelect" class="dark-select full-width"></select>
+            <div class="form-hint">
+              100% free, unlimited neural voices — no account or API key needed. Audio clips are cached locally on disk for instant replay.
+            </div>
+          </div>
+        </div>
+
+        <!-- GEMINI TTS SECTION (OPTIONAL) -->
+        <div id="geminiSettingsSection" class="hidden">
+          <div class="form-group">
+            <label for="apiKeyInput">Google Gemini API Key</label>
+            <div class="input-row">
+              <input type="password" id="apiKeyInput" placeholder="Paste your AIza... Gemini API key" autocomplete="off" />
+              <button id="toggleKeyVisBtn" class="btn-ghost" type="button">Show</button>
+            </div>
+            <div id="apiKeyHint" class="form-hint">
+              Get a key at <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a>. Saved locally in your server's <code>data/</code> folder.
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label for="modelSelect">Gemini TTS Model</label>
+            <select id="modelSelect" class="dark-select full-width"></select>
+          </div>
+
+          <div class="form-group">
+            <div class="label-row">
+              <label for="voiceSelect">Gemini Narrator Voice</label>
+              <button id="loadExtendedVoicesBtn" class="link-btn" type="button">+ Load Extended Audiobook Library</button>
+            </div>
+            <select id="voiceSelect" class="dark-select full-width"></select>
+          </div>
+
+          <div class="form-group">
+            <label for="stylePresetSelect">Narration Style Preset</label>
+            <select id="stylePresetSelect" class="dark-select full-width"></select>
+            <textarea id="styleCustomInput" rows="2" class="dark-textarea" placeholder="Describe tone, pacing, warmth... (sent via speech_metadata.style)"></textarea>
+          </div>
+        </div>
+
+        <!-- Test Voice & Save -->
+        <div class="settings-action-row">
+          <button id="testVoiceBtn" class="btn-secondary" type="button">🔊 Audition Voice</button>
+          <button id="saveSettingsBtn" class="btn-primary" type="button">💾 Save Voice & Settings</button>
+        </div>
+
+        <hr class="divider" />
+
+        <!-- Calibre Sync & Audio Cache -->
+        <div class="form-group">
+          <label for="calibreDirInput">Calibre Library Folder (Windows / Pi)</label>
+          <div class="input-row">
+            <input type="text" id="calibreDirInput" placeholder="D:\Calibre ebook" />
+            <button id="settingsSyncBtn" class="btn-secondary" type="button">↻ Sync Now</button>
+          </div>
+        </div>
+
+        <div class="cache-panel">
+          <div>
+            <div class="cache-title">Local WAV Audio Cache</div>
+            <div id="globalCacheStats" class="muted-sm">0 clips • 0.00 MB</div>
+          </div>
+          <button id="clearAllCacheBtn" class="btn-ghost btn-danger-text" type="button">Clear Cache</button>
+        </div>
+
+        <hr class="divider" />
+
+        <!-- Fleet Standard Data Management -->
+        <div class="form-group">
+          <label>Data Backup & Fleet Management</label>
+          <div class="backup-row">
+            <button id="exportBackupBtn" class="btn-secondary" type="button">⬇ Export JSON Backup</button>
+            <label class="btn-secondary" for="importBackupInput">⬆ Restore Backup
+              <input type="file" id="importBackupInput" accept=".json" hidden />
+            </label>
+            <button id="resetProgressBtn" class="btn-ghost btn-danger-text" type="button">Reset Progress</button>
+          </div>
+        </div>
+
+        <!-- Network Access Links -->
+        <div class="network-box">
+          <div class="eyebrow">REMOTE ACCESS URLS</div>
+          <div id="networkLinksList" class="network-links"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="toast hidden"></div>
+
+  <!-- Hidden HTML5 Audio Element -->
+  <audio id="audioEl" preload="auto"></audio>
+
+  <script src="/app.js"></script>
+</body>
+</html>

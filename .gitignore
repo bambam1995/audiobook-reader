@@ -1,0 +1,19 @@
+# Dependencies
+node_modules/
+
+# User data, ebooks, covers, audio cache, and saved API keys
+data/
+.env
+*.log
+
+# Personal deployment & packaging scripts (keep local only)
+*.zip
+deploy_to_pi.py
+deploy_to_pi.bat
+create_pi_bundle.bat
+setup-pi.sh
+start_app.bat
+
+# OS junk
+.DS_Store
+Thumbs.db
