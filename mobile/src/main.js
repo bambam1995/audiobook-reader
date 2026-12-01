@@ -1,0 +1,811 @@
+import './styles.css';
+import {
+  loadAppData,
+  saveSettings,
+  saveProfiles,
+  saveProfileState,
+  saveBook,
+  getBookContent,
+  updateBookMeta,
+  deleteBook,
+  clearAudioCache,
+  getAudioCacheCount
+} from './db.js';
+import { parseLocalFile, escapeHtml } from './parser.js';
+import { getDeviceVoices, speakPassage, stopSpeaking, GEMINI_VOICES } from './tts.js';
+import { syncGoogleDriveOnPhone } from './cloudSync.js';
+
+let data = null;
+let deviceVoices = [];
+let activeProfileId = localStorage.getItem('audioread_mobile_profile') || 'main';
+let selectedNewAvatar = '🎧';
+let assigningBookId = null;
+
+let currentBook = null;
+let currentBookContent = null;
+let currentChapterIndex = 0;
+let currentChunkIndex = 0;
+let isPlaying = false;
+let playLoopId = 0;
+let readerFontSize = 1.08;
+let autoScroll = true;
+let pageViewMode = true;
+let viewedChapterPage = 1;
+let mobilePlayerMode = 'player';
+
+const SPEED_OPTIONS = [0.75, 0.9, 1.0, 1.15, 1.25, 1.5, 1.75, 2.0];
+const SLEEP_OPTIONS = [0, 15, 30, 45, 60, -1];
+let sleepIdx = 0;
+let sleepEndsAt = null;
+let sleepTimer = null;
+
+const libraryView = document.getElementById('libraryView');
+const playerView = document.getElementById('playerView');
+const miniPlayer = document.getElementById('miniPlayer');
+const toastEl = document.getElementById('toast');
+
+let toastTimer = null;
+function showToast(msg, ms = 3200) {
+  toastEl.textContent = msg;
+  toastEl.classList.remove('hidden');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toastEl.classList.add('hidden'), ms);
+}
+
+function formatMins(mins) {
+  if (!mins || mins < 1) return '< 1m';
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  return h > 0 ? `${h}h ${m}m` : `${m}m`;
+}
+
+function getProfileState() {
+  const key = activeProfileId === 'all' ? (data.profiles[0]?.id || 'main') : activeProfileId;
+  if (!data.profileState[key]) {
+    data.profileState[key] = { progress: {}, bookmarks: {}, lastBookId: null };
+  }
+  return data.profileState[key];
+}
+
+function getBooksForProfile() {
+  if (activeProfileId === 'all') return data.books;
+  return data.books.filter(b => !b.profileIds || b.profileIds.includes(activeProfileId));
+}
+
+function updateProfilePill() {
+  if (activeProfileId === 'all') {
+    document.getElementById('activeProfileAvatar').textContent = '📚';
+    document.getElementById('activeProfileName').textContent = 'All Books';
+  } else {
+    const p = data.profiles.find(x => x.id === activeProfileId) || data.profiles[0];
+    activeProfileId = p.id;
+    document.getElementById('activeProfileAvatar').textContent = p.avatar || '🎧';
+    document.getElementById('activeProfileName').textContent = p.name;
+  }
+}
+
+function renderLibrary() {
+  const books = getBooksForProfile();
+  const pState = getProfileState();
+  const search = (document.getElementById('searchInput').value || '').toLowerCase().trim();
+  const authorFilter = document.getElementById('authorFilter').value;
+
+  const authorSel = document.getElementById('authorFilter');
+  const authors = [...new Set(books.map(b => b.author).filter(Boolean))].sort();
+  const prev = authorSel.value;
+  authorSel.innerHTML = '<option value="">All Authors</option>' +
+    authors.map(a => `<option value="${escapeHtml(a)}">${escapeHtml(a)}</option>`).join('');
+  if (authors.includes(prev)) authorSel.value = prev;
+
+  const continueCard = document.getElementById('continueCard');
+  const lastBook = books.find(b => b.id === pState.lastBookId);
+  if (lastBook && !search && !authorFilter) {
+    const prog = pState.progress[lastBook.id] || { chapterIndex: 0, percent: 0 };
+    const chTitle = lastBook.chaptersMeta?.[prog.chapterIndex]?.title || `Chapter ${prog.chapterIndex + 1}`;
+    document.getElementById('continueTitle').textContent = lastBook.title;
+    document.getElementById('continueAuthor').textContent = lastBook.author;
+    document.getElementById('continueChapter').textContent = chTitle;
+    document.getElementById('continueProgressBar').style.width = `${prog.percent || 0}%`;
+    document.getElementById('continuePercent').textContent = `${prog.percent || 0}%`;
+    const img = document.getElementById('continueCover');
+    if (lastBook.coverUrl) { img.src = lastBook.coverUrl; img.classList.remove('hidden'); }
+    else img.classList.add('hidden');
+    continueCard.classList.remove('hidden');
+  } else {
+    continueCard.classList.add('hidden');
+  }
+
+  const filtered = books.filter(b => {
+    if (authorFilter && b.author !== authorFilter) return false;
+    if (search && !`${b.title} ${b.author}`.toLowerCase().includes(search)) return false;
+    return true;
+  });
+
+  document.getElementById('libraryCount').textContent = `${filtered.length} book${filtered.length === 1 ? '' : 's'}`;
+  const grid = document.getElementById('bookGrid');
+  const empty = document.getElementById('emptyLibrary');
+
+  if (filtered.length === 0) {
+    grid.innerHTML = '';
+    empty.classList.remove('hidden');
+    return;
+  }
+  empty.classList.add('hidden');
+
+  grid.innerHTML = filtered.map(b => {
+    const pct = pState.progress[b.id]?.percent || 0;
+    const coverHtml = b.coverUrl
+      ? `<img src="${escapeHtml(b.coverUrl)}" alt="${escapeHtml(b.title)}" loading="lazy" />`
+      : `<div class="book-cover-placeholder">${escapeHtml(b.title)}</div>`;
+    return `
+      <article class="book-card" data-book-id="${escapeHtml(b.id)}">
+        <div class="book-cover-box">
+          ${coverHtml}
+          <span class="book-format-badge">${escapeHtml(b.format)}</span>
+          <button class="book-profile-btn" data-assign-book="${escapeHtml(b.id)}" title="Profiles">👤</button>
+          <div class="book-play-overlay">▶</div>
+        </div>
+        <div class="book-card-body">
+          <div class="book-title">${escapeHtml(b.title)}</div>
+          <div class="book-author">${escapeHtml(b.author)}</div>
+          <div class="book-meta-row">
+            <span>${b.totalPages || 1}p • ~${formatMins(b.estimatedMinutes)}</span>
+            <span>${pct > 0 ? `${pct}%` : 'New'}</span>
+          </div>
+          <div class="progress-track"><div class="progress-fill" style="width:${pct}%"></div></div>
+        </div>
+      </article>
+    `;
+  }).join('');
+}
+
+async function openBook(bookId, autoPlay = false) {
+  const book = data.books.find(b => b.id === bookId);
+  if (!book) return;
+  const content = await getBookContent(bookId);
+  if (!content) { showToast('Book content missing.'); return; }
+
+  const isSame = currentBook?.id === bookId;
+  currentBook = book;
+  currentBookContent = content;
+
+  libraryView.classList.remove('active');
+  playerView.classList.add('active');
+  miniPlayer.classList.add('hidden');
+  setMobilePlayerMode('player');
+
+  document.getElementById('playerBookTitle').textContent = book.title;
+  document.getElementById('playerBookAuthor').textContent = book.author;
+  document.getElementById('runningBookTitle').textContent = book.title;
+
+  const img = document.getElementById('playerCoverImg');
+  const fb = document.getElementById('playerCoverFallback');
+  if (book.coverUrl) { img.src = book.coverUrl; img.classList.remove('hidden'); fb.classList.add('hidden'); }
+  else { img.classList.add('hidden'); fb.textContent = book.title; fb.classList.remove('hidden'); }
+
+  if (!isSame) {
+    const saved = getProfileState().progress[bookId] || { chapterIndex: 0, chunkIndex: 0 };
+    currentChapterIndex = Math.min(saved.chapterIndex || 0, Math.max(0, content.chapters.length - 1));
+    currentChunkIndex = saved.chunkIndex || 0;
+    loadChapter(currentChapterIndex, currentChunkIndex, autoPlay);
+  } else if (autoPlay && !isPlaying) {
+    startPlaybackLoop();
+  }
+}
+
+function getCurrentChapter() {
+  return currentBookContent?.chapters?.[currentChapterIndex] || null;
+}
+
+function loadChapter(chIdx, chunkIdx = 0, autoPlay = false) {
+  if (!currentBookContent) return;
+  currentChapterIndex = Math.max(0, Math.min(chIdx, currentBookContent.chapters.length - 1));
+  const ch = getCurrentChapter();
+  currentChunkIndex = Math.max(0, Math.min(chunkIdx, ch.chunks.length - 1));
+  viewedChapterPage = ch.chunks[currentChunkIndex]?.chapterPage || 1;
+
+  document.getElementById('playerChapterTitle').textContent = ch.title;
+  document.getElementById('readalongChapterTitle').textContent = ch.title;
+  document.getElementById('runningChapterTitle').textContent = ch.title;
+  document.getElementById('prevChapterBtn').disabled = currentChapterIndex === 0;
+  document.getElementById('nextChapterBtn').disabled = currentChapterIndex >= currentBookContent.chapters.length - 1;
+
+  renderTranscript();
+  updatePassageUI();
+
+  if (autoPlay) startPlaybackLoop();
+  else stopPlayback();
+}
+
+function renderChunkHtml(c, idx) {
+  const body = c.html || escapeHtml(c.text);
+  const kindClass = `kind-${c.kind || 'paragraph'}${c.continued ? ' continued' : ''}`;
+  return `<div class="chunk-item ${kindClass} ${idx === currentChunkIndex ? 'active' : ''}" data-chunk-idx="${idx}">${body}</div>`;
+}
+
+function renderTranscript() {
+  const ch = getCurrentChapter();
+  const container = document.getElementById('transcriptContainer');
+  const footer = document.getElementById('bookPageFooter');
+  if (!ch) { container.innerHTML = ''; return; }
+
+  const totalChPages = ch.pageCount || 1;
+  const totalBookPages = currentBookContent.totalPages || currentBook.totalPages || 1;
+
+  if (pageViewMode) {
+    viewedChapterPage = Math.max(1, Math.min(viewedChapterPage, totalChPages));
+    const pageItems = ch.chunks
+      .map((c, idx) => ({ c, idx }))
+      .filter(x => (x.c.chapterPage || 1) === viewedChapterPage);
+    const globalPage = pageItems[0]?.c?.page || ((ch.startPage || 1) + viewedChapterPage - 1);
+
+    container.innerHTML = pageItems.map(x => renderChunkHtml(x.c, x.idx)).join('');
+    footer.classList.remove('hidden');
+    document.getElementById('readalongPageEyebrow').textContent = `PAGE ${globalPage} OF ${totalBookPages}`;
+    document.getElementById('pageNumberFooter').textContent = `Page ${globalPage} of ${totalBookPages}`;
+    document.getElementById('prevPageBtn').disabled = viewedChapterPage <= 1 && currentChapterIndex === 0;
+    document.getElementById('nextPageBtn').disabled = viewedChapterPage >= totalChPages && currentChapterIndex >= currentBookContent.chapters.length - 1;
+  } else {
+    let lastP = null;
+    const html = [];
+    ch.chunks.forEach((c, idx) => {
+      if (c.page && c.page !== lastP) { html.push(`<div class="scroll-page-divider">Page ${c.page}</div>`); lastP = c.page; }
+      html.push(renderChunkHtml(c, idx));
+    });
+    container.innerHTML = html.join('');
+    footer.classList.add('hidden');
+    document.getElementById('readalongPageEyebrow').textContent = `PAGES ${ch.startPage || 1}–${ch.endPage || 1} OF ${totalBookPages}`;
+  }
+}
+
+function updatePassageUI() {
+  const ch = getCurrentChapter();
+  if (!ch) return;
+  const active = ch.chunks[currentChunkIndex];
+  const totalBookPages = currentBookContent.totalPages || 1;
+  const pageNum = active?.page || ch.startPage || 1;
+
+  document.getElementById('passageIndicator').textContent = `Page ${pageNum} / ${totalBookPages} • #${currentChunkIndex + 1}`;
+  document.getElementById('mobileSnippetText').textContent = active?.text || 'Tap Play to start listening...';
+
+  if (pageViewMode && active?.chapterPage && active.chapterPage !== viewedChapterPage && autoScroll) {
+    viewedChapterPage = active.chapterPage;
+    renderTranscript();
+  }
+
+  document.querySelectorAll('.chunk-item').forEach(el => {
+    const idx = parseInt(el.dataset.chunkIdx, 10);
+    const on = idx === currentChunkIndex;
+    el.classList.toggle('active', on);
+    if (on && autoScroll) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  });
+  updateMiniPlayer();
+}
+
+function updatePlayButtons() {
+  const icon = isPlaying ? '⏸' : '▶';
+  document.getElementById('playPauseIcon').textContent = icon;
+  document.getElementById('miniPlayBtn').textContent = icon;
+  document.getElementById('dockPlayBtn').textContent = icon;
+}
+
+async function persistProgress() {
+  if (!currentBook || !currentBookContent) return;
+  let before = 0;
+  for (let i = 0; i < currentChapterIndex; i++) before += currentBookContent.chapters[i].chunks.length;
+  const pct = currentBook.totalChunks > 0 ? Math.min(100, Math.round(((before + currentChunkIndex) / currentBook.totalChunks) * 100)) : 0;
+  const ps = getProfileState();
+  ps.progress[currentBook.id] = { chapterIndex: currentChapterIndex, chunkIndex: currentChunkIndex, percent: pct, lastPlayedAt: new Date().toISOString() };
+  ps.lastBookId = currentBook.id;
+  await saveProfileState(data.profileState);
+}
+
+async function stopPlayback() {
+  playLoopId++;
+  isPlaying = false;
+  await stopSpeaking();
+  document.getElementById('ttsStatusBar').classList.add('hidden');
+  updatePlayButtons();
+}
+
+async function startPlaybackLoop() {
+  const ch = getCurrentChapter();
+  if (!ch) return;
+  const myLoop = ++playLoopId;
+  isPlaying = true;
+  updatePlayButtons();
+
+  while (myLoop === playLoopId && isPlaying) {
+    const chapter = getCurrentChapter();
+    const chunk = chapter?.chunks?.[currentChunkIndex];
+    if (!chunk) break;
+
+    updatePassageUI();
+    await persistProgress();
+
+    if (data.settings.engine === 'gemini') {
+      document.getElementById('ttsStatusText').textContent = `Generating Gemini voice (${data.settings.geminiVoice})...`;
+      document.getElementById('ttsStatusBar').classList.remove('hidden');
+    }
+
+    try {
+      const completed = await speakPassage(chunk.text, data.settings);
+      document.getElementById('ttsStatusBar').classList.add('hidden');
+      if (!completed || myLoop !== playLoopId) break;
+    } catch (err) {
+      document.getElementById('ttsStatusBar').classList.add('hidden');
+      isPlaying = false;
+      updatePlayButtons();
+      showToast(err.message, 4500);
+      break;
+    }
+
+    // Advance to next passage or chapter
+    if (currentChunkIndex + 1 < chapter.chunks.length) {
+      currentChunkIndex++;
+    } else if (currentChapterIndex + 1 < currentBookContent.chapters.length) {
+      if (SLEEP_OPTIONS[sleepIdx] === -1) {
+        sleepIdx = 0;
+        updateSleepBtn();
+        isPlaying = false;
+        updatePlayButtons();
+        showToast('🌙 Sleep timer: paused at end of chapter.');
+        break;
+      }
+      currentChapterIndex++;
+      currentChunkIndex = 0;
+      const nextCh = getCurrentChapter();
+      viewedChapterPage = 1;
+      document.getElementById('playerChapterTitle').textContent = nextCh.title;
+      document.getElementById('readalongChapterTitle').textContent = nextCh.title;
+      document.getElementById('runningChapterTitle').textContent = nextCh.title;
+      renderTranscript();
+    } else {
+      isPlaying = false;
+      updatePlayButtons();
+      showToast('Finished book!');
+      break;
+    }
+  }
+}
+
+function setMobilePlayerMode(mode) {
+  mobilePlayerMode = mode;
+  const layout = document.getElementById('playerLayout');
+  layout.classList.toggle('mobile-mode-player', mode === 'player');
+  layout.classList.toggle('mobile-mode-read', mode === 'read');
+  document.getElementById('modePlayerBtn').classList.toggle('active', mode === 'player');
+  document.getElementById('modeReadBtn').classList.toggle('active', mode === 'read');
+  updateReadDockVisibility();
+  if (mode === 'read') {
+    setTimeout(() => document.querySelector('.chunk-item.active')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 80);
+  }
+}
+
+function updateReadDockVisibility() {
+  const show = window.innerWidth <= 920 && playerView.classList.contains('active') && mobilePlayerMode === 'read';
+  document.getElementById('readDock').classList.toggle('hidden', !show);
+}
+
+function updateMiniPlayer() {
+  if (!currentBook || playerView.classList.contains('active')) {
+    miniPlayer.classList.add('hidden');
+    return;
+  }
+  document.getElementById('miniTitle').textContent = currentBook.title;
+  document.getElementById('miniSub').textContent = getCurrentChapter()?.title || '';
+  const mc = document.getElementById('miniCover');
+  if (currentBook.coverUrl) { mc.src = currentBook.coverUrl; mc.classList.remove('hidden'); }
+  else mc.classList.add('hidden');
+  miniPlayer.classList.remove('hidden');
+}
+
+function updateSleepBtn() {
+  const btn = document.getElementById('sleepBtn');
+  const mins = SLEEP_OPTIONS[sleepIdx];
+  if (mins === 0) { btn.textContent = '🌙 Off'; btn.classList.remove('active'); }
+  else if (mins === -1) { btn.textContent = '🌙 End Ch'; btn.classList.add('active'); }
+  else {
+    const rem = Math.max(1, Math.ceil((sleepEndsAt - Date.now()) / 60000));
+    btn.textContent = `🌙 ${rem}m`;
+    btn.classList.add('active');
+  }
+}
+
+function updateSettingsUI() {
+  const s = data.settings;
+  document.getElementById('engineSelect').value = s.engine || 'device';
+  document.getElementById('deviceVoiceSection').classList.toggle('hidden', s.engine === 'gemini');
+  document.getElementById('geminiVoiceSection').classList.toggle('hidden', s.engine !== 'gemini');
+
+  const dvSel = document.getElementById('deviceVoiceSelect');
+  dvSel.innerHTML = `<option value="-1">System Default English Voice</option>` +
+    deviceVoices.map(v => `<option value="${v.index}" ${v.index === s.deviceVoiceIndex ? 'selected' : ''}>${escapeHtml(v.name)}</option>`).join('');
+
+  document.getElementById('geminiKeyInput').value = s.geminiApiKey || '';
+  document.getElementById('geminiModelSelect').value = s.geminiModel || 'gemini-3.8-flash-tts';
+  document.getElementById('geminiVoiceSelect').innerHTML = GEMINI_VOICES
+    .map(v => `<option value="${v.id}" ${v.id === s.geminiVoice ? 'selected' : ''}>${escapeHtml(v.name)}</option>`).join('');
+  document.getElementById('googleDriveUrlInput').value = s.googleDriveUrl || '';
+  document.getElementById('speedBtn').textContent = `${(s.playbackRate || 1).toFixed(2).replace(/\.00$/, '.0')}x`;
+  document.getElementById('voiceQuickBtn').textContent = s.engine === 'gemini' ? `🎙 ${s.geminiVoice}` : '🎙 Offline';
+
+  getAudioCacheCount().then(c => {
+    document.getElementById('cacheCountText').textContent = `${c} cached clips`;
+  });
+}
+
+function openModal(id) { document.getElementById(id).classList.remove('hidden'); }
+function closeModal(id) { document.getElementById(id).classList.add('hidden'); }
+
+async function boot() {
+  data = await loadAppData();
+  deviceVoices = await getDeviceVoices();
+  updateProfilePill();
+  updateSettingsUI();
+  renderLibrary();
+
+  // Import local files from phone storage
+  document.getElementById('importBookInput').addEventListener('change', async (e) => {
+    const files = Array.from(e.target.files || []);
+    if (!files.length) return;
+    let added = 0;
+    for (const file of files) {
+      showToast(`Importing ${file.name}...`, 4000);
+      try {
+        const parsed = await parseLocalFile(file);
+        const bookId = `book-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+        const totalChunks = parsed.chapters.reduce((s, c) => s + c.chunks.length, 0);
+        const estimatedMinutes = parsed.chapters.reduce((s, c) => s + c.estimatedMinutes, 0);
+        const meta = {
+          id: bookId,
+          profileIds: [activeProfileId === 'all' ? (data.profiles[0]?.id || 'main') : activeProfileId],
+          title: parsed.title,
+          author: parsed.author,
+          coverUrl: parsed.coverUrl,
+          format: parsed.format,
+          chapterCount: parsed.chapters.length,
+          totalPages: parsed.totalPages,
+          totalChunks,
+          estimatedMinutes,
+          chaptersMeta: parsed.chapters.map(ch => ({
+            index: ch.index, title: ch.title, chunkCount: ch.chunks.length,
+            startPage: ch.startPage, endPage: ch.endPage, pageCount: ch.pageCount, estimatedMinutes: ch.estimatedMinutes
+          })),
+          addedAt: new Date().toISOString()
+        };
+        await saveBook(meta, parsed.chapters, parsed.totalPages);
+        data.books.push(meta);
+        added++;
+      } catch (err) {
+        showToast(`${file.name}: ${err.message}`, 4500);
+      }
+    }
+    data.books.sort((a, b) => a.title.localeCompare(b.title));
+    renderLibrary();
+    if (added > 0) showToast(`✅ Imported ${added} book${added === 1 ? '' : 's'} onto your phone!`);
+    e.target.value = '';
+  });
+
+  // Playback controls
+  const togglePlay = () => { if (isPlaying) stopPlayback(); else startPlaybackLoop(); };
+  document.getElementById('playPauseBtn').addEventListener('click', togglePlay);
+  document.getElementById('miniPlayBtn').addEventListener('click', togglePlay);
+  document.getElementById('dockPlayBtn').addEventListener('click', togglePlay);
+
+  const stepChunk = (d) => {
+    const ch = getCurrentChapter();
+    if (!ch) return;
+    const next = currentChunkIndex + d;
+    if (next >= 0 && next < ch.chunks.length) {
+      currentChunkIndex = next;
+      updatePassageUI();
+      if (isPlaying) startPlaybackLoop();
+    } else if (d > 0 && currentChapterIndex + 1 < currentBookContent.chapters.length) {
+      loadChapter(currentChapterIndex + 1, 0, isPlaying);
+    } else if (d < 0 && currentChapterIndex > 0) {
+      loadChapter(currentChapterIndex - 1, 0, isPlaying);
+    }
+  };
+  document.getElementById('prevChunkBtn').addEventListener('click', () => stepChunk(-1));
+  document.getElementById('nextChunkBtn').addEventListener('click', () => stepChunk(1));
+  document.getElementById('miniPrevBtn').addEventListener('click', () => stepChunk(-1));
+  document.getElementById('miniNextBtn').addEventListener('click', () => stepChunk(1));
+  document.getElementById('dockPrevBtn').addEventListener('click', () => stepChunk(-1));
+  document.getElementById('dockNextBtn').addEventListener('click', () => stepChunk(1));
+  document.getElementById('prevChapterQuickBtn').addEventListener('click', () => loadChapter(currentChapterIndex - 1, 0, isPlaying));
+  document.getElementById('nextChapterQuickBtn').addEventListener('click', () => loadChapter(currentChapterIndex + 1, 0, isPlaying));
+  document.getElementById('prevChapterBtn').addEventListener('click', () => loadChapter(currentChapterIndex - 1, 0, isPlaying));
+  document.getElementById('nextChapterBtn').addEventListener('click', () => loadChapter(currentChapterIndex + 1, 0, isPlaying));
+
+  document.getElementById('speedBtn').addEventListener('click', async () => {
+    const cur = data.settings.playbackRate || 1.0;
+    const next = SPEED_OPTIONS[(SPEED_OPTIONS.indexOf(cur) + 1) % SPEED_OPTIONS.length];
+    data.settings.playbackRate = next;
+    await saveSettings(data.settings);
+    updateSettingsUI();
+    if (isPlaying) startPlaybackLoop();
+  });
+
+  document.getElementById('sleepBtn').addEventListener('click', () => {
+    sleepIdx = (sleepIdx + 1) % SLEEP_OPTIONS.length;
+    clearInterval(sleepTimer);
+    sleepEndsAt = null;
+    const mins = SLEEP_OPTIONS[sleepIdx];
+    if (mins > 0) {
+      sleepEndsAt = Date.now() + mins * 60000;
+      sleepTimer = setInterval(() => {
+        if (Date.now() >= sleepEndsAt) {
+          clearInterval(sleepTimer);
+          sleepIdx = 0;
+          stopPlayback();
+          updateSleepBtn();
+          showToast('🌙 Sleep timer paused playback.');
+        } else updateSleepBtn();
+      }, 15000);
+    }
+    updateSleepBtn();
+  });
+
+  document.getElementById('addBookmarkBtn').addEventListener('click', async () => {
+    const ch = getCurrentChapter();
+    if (!currentBook || !ch) return;
+    const ps = getProfileState();
+    if (!ps.bookmarks[currentBook.id]) ps.bookmarks[currentBook.id] = [];
+    ps.bookmarks[currentBook.id].unshift({
+      id: `bm-${Date.now()}`,
+      chapterIndex: currentChapterIndex,
+      chunkIndex: currentChunkIndex,
+      chapterTitle: ch.title,
+      snippet: (ch.chunks[currentChunkIndex]?.text || '').slice(0, 120)
+    });
+    await saveProfileState(data.profileState);
+    showToast('🔖 Bookmark saved!');
+  });
+
+  // Read-Along controls & swipe
+  document.getElementById('modePlayerBtn').addEventListener('click', () => setMobilePlayerMode('player'));
+  document.getElementById('modeReadBtn').addEventListener('click', () => setMobilePlayerMode('read'));
+  document.getElementById('mobileSnippetCard').addEventListener('click', () => setMobilePlayerMode('read'));
+  document.getElementById('pageModeToggleBtn').addEventListener('click', () => {
+    pageViewMode = !pageViewMode;
+    const btn = document.getElementById('pageModeToggleBtn');
+    btn.classList.toggle('active', pageViewMode);
+    btn.textContent = pageViewMode ? '📖 Pages' : '📜 Scroll';
+    renderTranscript();
+  });
+  const turnPage = (d) => {
+    const ch = getCurrentChapter();
+    if (!ch) return;
+    const next = viewedChapterPage + d;
+    if (next >= 1 && next <= (ch.pageCount || 1)) {
+      viewedChapterPage = next;
+      renderTranscript();
+    } else if (d > 0 && currentChapterIndex + 1 < currentBookContent.chapters.length) {
+      loadChapter(currentChapterIndex + 1, 0, isPlaying);
+    } else if (d < 0 && currentChapterIndex > 0) {
+      loadChapter(currentChapterIndex - 1, 0, false);
+      viewedChapterPage = getCurrentChapter().pageCount || 1;
+      renderTranscript();
+    }
+  };
+  document.getElementById('prevPageBtn').addEventListener('click', () => turnPage(-1));
+  document.getElementById('nextPageBtn').addEventListener('click', () => turnPage(1));
+  document.getElementById('fontDownBtn').addEventListener('click', () => {
+    readerFontSize = Math.max(0.85, +(readerFontSize - 0.1).toFixed(2));
+    document.documentElement.style.setProperty('--reader-size', `${readerFontSize}rem`);
+  });
+  document.getElementById('fontUpBtn').addEventListener('click', () => {
+    readerFontSize = Math.min(1.6, +(readerFontSize + 0.1).toFixed(2));
+    document.documentElement.style.setProperty('--reader-size', `${readerFontSize}rem`);
+  });
+  document.getElementById('autoScrollBtn').addEventListener('click', () => {
+    autoScroll = !autoScroll;
+    document.getElementById('autoScrollBtn').classList.toggle('active', autoScroll);
+  });
+  document.getElementById('transcriptContainer').addEventListener('click', (e) => {
+    const item = e.target.closest('.chunk-item');
+    if (!item) return;
+    currentChunkIndex = parseInt(item.dataset.chunkIdx, 10);
+    updatePassageUI();
+    startPlaybackLoop();
+  });
+
+  // Navigation
+  const goHome = () => {
+    playerView.classList.remove('active');
+    libraryView.classList.add('active');
+    renderLibrary();
+    updateMiniPlayer();
+    updateReadDockVisibility();
+  };
+  document.getElementById('backToLibraryBtn').addEventListener('click', goHome);
+  document.getElementById('brandHomeBtn').addEventListener('click', goHome);
+  document.getElementById('miniPlayerOpen').addEventListener('click', () => { if (currentBook) openBook(currentBook.id, false); });
+  document.getElementById('continuePlayBtn').addEventListener('click', () => { const id = getProfileState().lastBookId; if (id) openBook(id, true); });
+  document.getElementById('searchInput').addEventListener('input', renderLibrary);
+  document.getElementById('authorFilter').addEventListener('change', renderLibrary);
+  window.addEventListener('resize', updateReadDockVisibility);
+
+  document.getElementById('bookGrid').addEventListener('click', (e) => {
+    const ab = e.target.closest('[data-assign-book]');
+    if (ab) { e.stopPropagation(); openAssignModal(ab.dataset.assignBook); return; }
+    const card = e.target.closest('.book-card');
+    if (card) openBook(card.dataset.bookId, false);
+  });
+  document.getElementById('playerProfilesBtn').addEventListener('click', () => { if (currentBook) openAssignModal(currentBook.id); });
+  document.getElementById('deleteBookBtn').addEventListener('click', async () => {
+    if (!currentBook || !confirm(`Delete "${currentBook.title}" from your phone?`)) return;
+    await stopPlayback();
+    await deleteBook(currentBook.id);
+    data.books = data.books.filter(b => b.id !== currentBook.id);
+    currentBook = null;
+    goHome();
+    showToast('Book deleted.');
+  });
+
+  // Chapters & Bookmarks
+  const openChModal = () => {
+    if (!currentBook) return;
+    document.getElementById('chaptersList').innerHTML = (currentBook.chaptersMeta || []).map(ch => `
+      <div class="drawer-item ${ch.index === currentChapterIndex ? 'active' : ''}" data-jump-ch="${ch.index}">
+        <div><div class="drawer-item-title">${escapeHtml(ch.title)}</div><div class="drawer-item-sub">p. ${ch.startPage || 1}–${ch.endPage || 1} • ~${formatMins(ch.estimatedMinutes)}</div></div>
+        <span>›</span>
+      </div>
+    `).join('');
+    const bms = getProfileState().bookmarks[currentBook.id] || [];
+    document.getElementById('bookmarksList').innerHTML = bms.length
+      ? bms.map(bm => `<div class="drawer-item" data-bm-ch="${bm.chapterIndex}" data-bm-ck="${bm.chunkIndex}"><div><div class="drawer-item-title">${escapeHtml(bm.chapterTitle)}</div><div class="drawer-item-sub">"${escapeHtml(bm.snippet)}..."</div></div></div>`).join('')
+      : '<div class="muted-sm" style="padding:18px;text-align:center;">No bookmarks yet.</div>';
+    openModal('chaptersModal');
+  };
+  document.getElementById('openChaptersBtn').addEventListener('click', openChModal);
+  document.getElementById('chapterPillBtn').addEventListener('click', openChModal);
+  document.querySelectorAll('.tab-btn').forEach(btn => btn.addEventListener('click', () => {
+    document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+    document.querySelectorAll('.tab-pane').forEach(p => p.classList.remove('active'));
+    btn.classList.add('active');
+    document.getElementById(btn.dataset.tab).classList.add('active');
+  }));
+  document.getElementById('chaptersList').addEventListener('click', (e) => {
+    const it = e.target.closest('[data-jump-ch]');
+    if (!it) return;
+    closeModal('chaptersModal');
+    loadChapter(parseInt(it.dataset.jumpCh, 10), 0, isPlaying);
+  });
+  document.getElementById('bookmarksList').addEventListener('click', (e) => {
+    const it = e.target.closest('[data-bm-ch]');
+    if (!it) return;
+    closeModal('chaptersModal');
+    loadChapter(parseInt(it.dataset.bmCh, 10), parseInt(it.dataset.bmCk, 10), true);
+  });
+
+  // Profiles & Book Assignment
+  function openProfiles() {
+    const cards = data.profiles.map(p => {
+      const cnt = data.books.filter(b => !b.profileIds || b.profileIds.includes(p.id)).length;
+      return `<div class="profile-card ${activeProfileId === p.id ? 'active' : ''}" data-sel-prof="${p.id}">
+        <div class="profile-card-avatar">${escapeHtml(p.avatar || '🎧')}</div>
+        <div class="profile-card-name">${escapeHtml(p.name)}</div>
+        <div class="profile-card-count">${cnt} books</div>
+      </div>`;
+    });
+    cards.push(`<div class="profile-card ${activeProfileId === 'all' ? 'active' : ''}" data-sel-prof="all"><div class="profile-card-avatar">📚</div><div class="profile-card-name">All Books</div><div class="profile-card-count">${data.books.length} total</div></div>`);
+    document.getElementById('profilesList').innerHTML = cards.join('');
+    openModal('profilesModal');
+  }
+  function openAssignModal(bookId) {
+    const b = data.books.find(x => x.id === bookId);
+    if (!b) return;
+    assigningBookId = bookId;
+    document.getElementById('assignBookTitle').textContent = b.title;
+    const set = new Set(b.profileIds || [data.profiles[0].id]);
+    document.getElementById('assignProfilesList').innerHTML = data.profiles.map(p => `
+      <label class="assign-row"><span class="assign-row-left"><span>${escapeHtml(p.avatar)}</span><span>${escapeHtml(p.name)}</span></span><input type="checkbox" value="${p.id}" ${set.has(p.id) ? 'checked' : ''} /></label>
+    `).join('');
+    openModal('assignBookModal');
+  }
+  document.getElementById('profileSwitcherBtn').addEventListener('click', openProfiles);
+  document.getElementById('profilesList').addEventListener('click', (e) => {
+    const c = e.target.closest('[data-sel-prof]');
+    if (!c) return;
+    activeProfileId = c.dataset.selProf;
+    localStorage.setItem('audioread_mobile_profile', activeProfileId);
+    updateProfilePill();
+    closeModal('profilesModal');
+    goHome();
+  });
+  document.getElementById('avatarPicker').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-emoji]');
+    if (!b) return;
+    selectedNewAvatar = b.dataset.emoji;
+    document.querySelectorAll('#avatarPicker .emoji-opt').forEach(x => x.classList.toggle('active', x === b));
+  });
+  document.getElementById('createProfileBtn').addEventListener('click', async () => {
+    const name = document.getElementById('newProfileName').value.trim();
+    if (!name) return;
+    const prof = { id: `prof-${Date.now()}`, name, avatar: selectedNewAvatar, createdAt: new Date().toISOString() };
+    data.profiles.push(prof);
+    await saveProfiles(data.profiles);
+    activeProfileId = prof.id;
+    localStorage.setItem('audioread_mobile_profile', activeProfileId);
+    document.getElementById('newProfileName').value = '';
+    updateProfilePill();
+    closeModal('profilesModal');
+    goHome();
+    showToast(`✅ Created "${name}"!`);
+  });
+  document.getElementById('saveAssignProfilesBtn').addEventListener('click', async () => {
+    const b = data.books.find(x => x.id === assigningBookId);
+    if (!b) return;
+    b.profileIds = Array.from(document.querySelectorAll('#assignProfilesList input:checked')).map(i => i.value);
+    await updateBookMeta(b);
+    closeModal('assignBookModal');
+    renderLibrary();
+    showToast('✅ Saved book profiles!');
+  });
+
+  // Settings Modal
+  document.getElementById('openSettingsBtn').addEventListener('click', () => { updateSettingsUI(); openModal('settingsModal'); });
+  document.getElementById('voiceQuickBtn').addEventListener('click', () => { updateSettingsUI(); openModal('settingsModal'); });
+  document.getElementById('engineSelect').addEventListener('change', (e) => {
+    document.getElementById('deviceVoiceSection').classList.toggle('hidden', e.target.value === 'gemini');
+    document.getElementById('geminiVoiceSection').classList.toggle('hidden', e.target.value !== 'gemini');
+  });
+  document.getElementById('testVoiceBtn').addEventListener('click', async () => {
+    const tmpSettings = {
+      ...data.settings,
+      engine: document.getElementById('engineSelect').value,
+      deviceVoiceIndex: parseInt(document.getElementById('deviceVoiceSelect').value, 10),
+      geminiApiKey: document.getElementById('geminiKeyInput').value.trim(),
+      geminiModel: document.getElementById('geminiModelSelect').value,
+      geminiVoice: document.getElementById('geminiVoiceSelect').value
+    };
+    try {
+      await stopSpeaking();
+      await speakPassage('Hello! Your standalone AudioRead mobile library is ready for offline listening.', tmpSettings);
+    } catch (err) {
+      showToast(err.message, 4500);
+    }
+  });
+  document.getElementById('saveSettingsBtn').addEventListener('click', async () => {
+    data.settings.engine = document.getElementById('engineSelect').value;
+    data.settings.deviceVoiceIndex = parseInt(document.getElementById('deviceVoiceSelect').value, 10);
+    data.settings.geminiApiKey = document.getElementById('geminiKeyInput').value.trim();
+    data.settings.geminiModel = document.getElementById('geminiModelSelect').value;
+    data.settings.geminiVoice = document.getElementById('geminiVoiceSelect').value;
+    data.settings.googleDriveUrl = document.getElementById('googleDriveUrlInput').value.trim();
+    await saveSettings(data.settings);
+    updateSettingsUI();
+    closeModal('settingsModal');
+    showToast('✅ Settings saved!');
+  });
+  document.getElementById('syncGdriveBtn').addEventListener('click', async () => {
+    const url = document.getElementById('googleDriveUrlInput').value.trim();
+    if (!url) { showToast('Paste a Google Drive folder URL first.'); return; }
+    data.settings.googleDriveUrl = url;
+    await saveSettings(data.settings);
+    try {
+      const res = await syncGoogleDriveOnPhone(url, data.books, activeProfileId, (msg) => showToast(msg, 3000));
+      for (const item of res.imported) {
+        await saveBook(item.meta, item.chapters, item.totalPages);
+        data.books.push(item.meta);
+      }
+      data.books.sort((a, b) => a.title.localeCompare(b.title));
+      renderLibrary();
+      showToast(`☁️ Synced ${res.imported.length} new books (${res.skipped} skipped)!`, 4500);
+    } catch (err) {
+      showToast(err.message, 5000);
+    }
+  });
+  document.getElementById('clearCacheBtn').addEventListener('click', async () => {
+    await clearAudioCache();
+    updateSettingsUI();
+    showToast('Audio cache cleared.');
+  });
+
+  document.querySelectorAll('.close-modal').forEach(b => b.addEventListener('click', () => closeModal(b.dataset.close)));
+  document.querySelectorAll('.modal-backdrop').forEach(bg => bg.addEventListener('click', (e) => { if (e.target === bg) bg.classList.add('hidden'); }));
+}
+
+boot();

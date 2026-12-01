@@ -1,6 +1,13 @@
-# Dependencies & Desktop Builds
+# Dependencies & Desktop / Mobile Builds
 node_modules/
 dist/
+mobile/node_modules/
+mobile/dist/
+mobile/android/.gradle/
+mobile/android/build/
+mobile/android/app/build/
+mobile/android/local.properties
+*.apk
 
 # User data, ebooks, covers, audio cache, and saved API keys
 data/

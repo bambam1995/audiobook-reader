@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b0f19" />
+  <title>AudioRead — Standalone Mobile Audiobook Reader</title>
+</head>
+<body>
+  <div id="app">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="brand" id="brandHomeBtn">
+        <div class="brand-icon">🎧</div>
+        <div class="brand-text">
+          <h1>AudioRead</h1>
+          <span class="brand-sub">Standalone Offline Reader</span>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <button id="profileSwitcherBtn" class="pill-btn profile-pill" title="Switch Profile">
+          <span id="activeProfileAvatar">🎧</span>
+          <span id="activeProfileName">Main</span>
+          <span class="caret">▾</span>
+        </button>
+        <label class="icon-btn" title="Import EPUB, DOCX, or TXT" for="importBookInput">
+          <span>＋</span>
+          <span class="btn-label">Import</span>
+          <input type="file" id="importBookInput" accept=".epub,.docx,.txt,.md" multiple hidden />
+        </label>
+        <button id="openSettingsBtn" class="icon-btn" title="Voice & Cloud Settings">
+          <span>⚙</span>
+          <span class="btn-label">Settings</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- LIBRARY VIEW -->
+    <main id="libraryView" class="view active">
+      <section id="continueCard" class="continue-card hidden">
+        <div class="continue-cover-wrap">
+          <img id="continueCover" src="" alt="Cover" class="continue-cover" />
+        </div>
+        <div class="continue-info">
+          <span class="eyebrow">CONTINUE LISTENING</span>
+          <h2 id="continueTitle">Book Title</h2>
+          <p id="continueAuthor" class="muted">Author</p>
+          <p id="continueChapter" class="continue-chapter">Chapter 1</p>
+          <div class="progress-track">
+            <div id="continueProgressBar" class="progress-fill" style="width: 0%"></div>
+          </div>
+          <div class="continue-actions">
+            <button id="continuePlayBtn" class="btn-primary">▶ Resume</button>
+            <span id="continuePercent" class="muted-sm">0%</span>
+          </div>
+        </div>
+      </section>
+
+      <section class="library-controls">
+        <div class="search-wrap">
+          <span class="search-icon">🔍</span>
+          <input type="search" id="searchInput" placeholder="Search title or author..." autocomplete="off" />
+        </div>
+        <select id="authorFilter" class="dark-select" aria-label="Filter by Author">
+          <option value="">All Authors</option>
+        </select>
+        <div class="lib-count" id="libraryCount">0 books</div>
+      </section>
+
+      <section id="bookGrid" class="book-grid"></section>
+
+      <section id="emptyLibrary" class="empty-state hidden">
+        <div class="empty-icon">📚</div>
+        <h3>Your phone library is empty</h3>
+        <p>Tap <strong>＋</strong> above to import <strong>.epub</strong>, <strong>.docx</strong>, or <strong>.txt</strong> books from your phone — or open <strong>⚙ Settings</strong> to sync a Google Drive folder.</p>
+      </section>
+    </main>
+
+    <!-- PLAYER & READ-ALONG VIEW -->
+    <main id="playerView" class="view">
+      <div class="player-nav">
+        <button id="backToLibraryBtn" class="btn-ghost">← Library</button>
+        <div class="mobile-mode-switch" role="tablist">
+          <button id="modePlayerBtn" class="mode-tab active" data-mode="player">🎧 Player</button>
+          <button id="modeReadBtn" class="mode-tab" data-mode="read">📖 Read</button>
+        </div>
+        <div class="player-nav-right">
+          <button id="playerProfilesBtn" class="btn-ghost" title="Assign book to profiles">👤</button>
+          <button id="openChaptersBtn" class="btn-ghost" title="Chapters & Bookmarks">☰</button>
+          <button id="deleteBookBtn" class="btn-ghost btn-danger-text" title="Delete book">🗑</button>
+        </div>
+      </div>
+
+      <div id="playerLayout" class="player-layout mobile-mode-player">
+        <section class="player-card">
+          <div class="player-cover-stage">
+            <div class="cover-frame">
+              <img id="playerCoverImg" src="" alt="Cover" />
+              <div id="playerCoverFallback" class="cover-fallback hidden"></div>
+            </div>
+            <div class="player-meta">
+              <h2 id="playerBookTitle">Book Title</h2>
+              <p id="playerBookAuthor" class="muted">Author</p>
+              <button id="chapterPillBtn" class="chapter-pill">
+                <span id="playerChapterTitle">Chapter 1</span>
+                <span>▾</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="scrubber-section">
+            <div class="scrubber-times" style="justify-content:center;">
+              <span id="passageIndicator" class="passage-badge">Page 1 / 1 • #1</span>
+            </div>
+          </div>
+
+          <div id="ttsStatusBar" class="tts-status-bar hidden">
+            <span class="spinner"></span>
+            <span id="ttsStatusText">Preparing voice...</span>
+          </div>
+
+          <div class="transport">
+            <button id="prevChapterQuickBtn" class="ctrl-btn" title="Previous Chapter">⏮</button>
+            <button id="prevChunkBtn" class="ctrl-btn ctrl-skip" title="Previous Passage">↺<span>Prev</span></button>
+            <button id="playPauseBtn" class="ctrl-play" title="Play / Pause">
+              <span id="playPauseIcon">▶</span>
+            </button>
+            <button id="nextChunkBtn" class="ctrl-btn ctrl-skip" title="Next Passage">↻<span>Next</span></button>
+            <button id="nextChapterQuickBtn" class="ctrl-btn" title="Next Chapter">⏭</button>
+          </div>
+
+          <div class="secondary-controls">
+            <button id="speedBtn" class="chip-btn">1.0x</button>
+            <button id="sleepBtn" class="chip-btn">🌙 Off</button>
+            <button id="voiceQuickBtn" class="chip-btn">🎙 Offline</button>
+            <button id="addBookmarkBtn" class="chip-btn">🔖 Save</button>
+          </div>
+
+          <button id="mobileSnippetCard" class="mobile-snippet-card" type="button">
+            <div class="mobile-snippet-head">
+              <span class="eyebrow">NOW READING</span>
+              <span class="muted-sm">Tap for book page →</span>
+            </div>
+            <p id="mobileSnippetText" class="mobile-snippet-text">Tap Play to start listening...</p>
+          </button>
+        </section>
+
+        <!-- Kindle-Style Book Page Read-Along -->
+        <section class="readalong-card">
+          <div class="readalong-header">
+            <div>
+              <span class="eyebrow" id="readalongPageEyebrow">PAGE 1</span>
+              <h3 id="readalongChapterTitle">Chapter</h3>
+            </div>
+            <div class="readalong-tools">
+              <button id="pageModeToggleBtn" class="mini-btn active">📖 Pages</button>
+              <button id="fontDownBtn" class="mini-btn">A-</button>
+              <button id="fontUpBtn" class="mini-btn">A+</button>
+              <button id="autoScrollBtn" class="mini-btn active">Follow</button>
+            </div>
+          </div>
+
+          <div id="bookPageFrame" class="book-page-frame">
+            <div class="book-running-header">
+              <span id="runningBookTitle">Book</span>
+              <span id="runningChapterTitle">Chapter 1</span>
+            </div>
+            <div id="transcriptContainer" class="transcript-list book-page-body"></div>
+            <div id="bookPageFooter" class="book-page-footer">
+              <button id="prevPageBtn" class="btn-ghost">‹ Prev</button>
+              <span id="pageNumberFooter" class="page-folio">Page 1 of 1</span>
+              <button id="nextPageBtn" class="btn-ghost">Next ›</button>
+            </div>
+          </div>
+
+          <div class="chapter-footer-nav">
+            <button id="prevChapterBtn" class="btn-ghost">← Prev Chapter</button>
+            <button id="nextChapterBtn" class="btn-primary">Next Chapter →</button>
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <!-- MINI PLAYER -->
+    <div id="miniPlayer" class="mini-player hidden">
+      <div class="mini-player-left" id="miniPlayerOpen">
+        <img id="miniCover" src="" alt="" class="mini-cover" />
+        <div class="mini-info">
+          <div id="miniTitle" class="mini-title">Book</div>
+          <div id="miniSub" class="mini-sub">Chapter 1</div>
+        </div>
+      </div>
+      <div class="mini-controls">
+        <button id="miniPrevBtn" class="mini-ctrl">⏮</button>
+        <button id="miniPlayBtn" class="mini-ctrl mini-play">▶</button>
+        <button id="miniNextBtn" class="mini-ctrl">⏭</button>
+      </div>
+    </div>
+
+    <!-- READ DOCK -->
+    <div id="readDock" class="read-dock hidden">
+      <button id="dockPrevBtn" class="dock-btn">⏮</button>
+      <button id="dockPlayBtn" class="dock-play">▶</button>
+      <button id="dockNextBtn" class="dock-btn">⏭</button>
+    </div>
+  </div>
+
+  <!-- PROFILES MODAL -->
+  <div id="profilesModal" class="modal-backdrop hidden">
+    <div class="modal-panel">
+      <div class="modal-header">
+        <h3>👤 Profiles</h3>
+        <button class="close-modal" data-close="profilesModal">✕</button>
+      </div>
+      <div class="modal-body">
+        <div id="profilesList" class="profiles-grid"></div>
+        <hr class="divider" />
+        <div class="form-group">
+          <label for="newProfileName">Create New Profile</label>
+          <input type="text" id="newProfileName" placeholder="e.g. Kids, Bible Study, Fiction..." maxlength="40" />
+        </div>
+        <div id="avatarPicker" class="emoji-picker">
+          <button type="button" class="emoji-opt active" data-emoji="🎧">🎧</button>
+          <button type="button" class="emoji-opt" data-emoji="📚">📚</button>
+          <button type="button" class="emoji-opt" data-emoji="📖">📖</button>
+          <button type="button" class="emoji-opt" data-emoji="👑">👑</button>
+          <button type="button" class="emoji-opt" data-emoji="🦁">🦁</button>
+          <button type="button" class="emoji-opt" data-emoji="🌸">🌸</button>
+          <button type="button" class="emoji-opt" data-emoji="🚀">🚀</button>
+          <button type="button" class="emoji-opt" data-emoji="⭐">⭐</button>
+        </div>
+        <button id="createProfileBtn" class="btn-primary" type="button">＋ Create Profile</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ASSIGN BOOK TO PROFILES MODAL -->
+  <div id="assignBookModal" class="modal-backdrop hidden">
+    <div class="modal-panel">
+      <div class="modal-header">
+        <h3>📚 Load Book into Profiles</h3>
+        <button class="close-modal" data-close="assignBookModal">✕</button>
+      </div>
+      <div class="modal-body">
+        <div id="assignBookTitle" class="assign-book-title">Book Title</div>
+        <div id="assignProfilesList" class="assign-list"></div>
+        <button id="saveAssignProfilesBtn" class="btn-primary" type="button">💾 Save</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- CHAPTERS & BOOKMARKS MODAL -->
+  <div id="chaptersModal" class="modal-backdrop hidden">
+    <div class="modal-panel">
+      <div class="modal-header">
+        <h3>Navigation</h3>
+        <button class="close-modal" data-close="chaptersModal">✕</button>
+      </div>
+      <div class="drawer-tabs">
+        <button class="tab-btn active" data-tab="chaptersTab">Chapters</button>
+        <button class="tab-btn" data-tab="bookmarksTab">Bookmarks</button>
+      </div>
+      <div id="chaptersTab" class="tab-pane active"><div id="chaptersList" class="drawer-list"></div></div>
+      <div id="bookmarksTab" class="tab-pane"><div id="bookmarksList" class="drawer-list"></div></div>
+    </div>
+  </div>
+
+  <!-- SETTINGS MODAL -->
+  <div id="settingsModal" class="modal-backdrop hidden">
+    <div class="modal-panel">
+      <div class="modal-header">
+        <h3>⚙ Voice & Cloud Settings</h3>
+        <button class="close-modal" data-close="settingsModal">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-group">
+          <label for="engineSelect">Voice Engine</label>
+          <select id="engineSelect" class="dark-select full-width">
+            <option value="device">Android / Google On-Device Voices — Free Forever ($0, 100% Offline)</option>
+            <option value="gemini">Google Gemini 3.8 TTS — Studio AI Voices (Requires API Key)</option>
+          </select>
+        </div>
+
+        <div id="deviceVoiceSection">
+          <div class="form-group">
+            <label for="deviceVoiceSelect">On-Device Voice</label>
+            <select id="deviceVoiceSelect" class="dark-select full-width"></select>
+            <div class="form-hint">Uses your phone's built-in Google Speech Synthesis — works offline anywhere for $0.</div>
+          </div>
+        </div>
+
+        <div id="geminiVoiceSection" class="hidden">
+          <div class="form-group">
+            <label for="geminiKeyInput">Google Gemini API Key</label>
+            <input type="password" id="geminiKeyInput" placeholder="Paste AIza... key" />
+          </div>
+          <div class="form-group">
+            <label for="geminiModelSelect">Gemini Model</label>
+            <select id="geminiModelSelect" class="dark-select full-width">
+              <option value="gemini-3.8-flash-tts">Gemini 3.8 Flash TTS (Studio)</option>
+              <option value="gemini-3.8-flash-lite-tts">Gemini 3.8 Flash-Lite TTS (Fast)</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="geminiVoiceSelect">Gemini Voice</label>
+            <select id="geminiVoiceSelect" class="dark-select full-width"></select>
+          </div>
+        </div>
+
+        <div class="settings-action-row">
+          <button id="testVoiceBtn" class="btn-secondary" type="button">🔊 Test Voice</button>
+          <button id="saveSettingsBtn" class="btn-primary" type="button">💾 Save Settings</button>
+        </div>
+
+        <hr class="divider" />
+
+        <div class="form-group">
+          <label for="googleDriveUrlInput">☁️ Direct Google Drive Folder Sync</label>
+          <div class="input-row">
+            <input type="text" id="googleDriveUrlInput" placeholder="https://drive.google.com/drive/folders/..." />
+            <button id="syncGdriveBtn" class="btn-secondary" type="button">☁️ Sync</button>
+          </div>
+          <div class="form-hint">Share your Drive folder as <strong>Anyone with the link (Viewer)</strong> to pull books straight onto your phone.</div>
+        </div>
+
+        <div class="cache-panel">
+          <div>
+            <div class="cache-title">On-Device Gemini Audio Cache</div>
+            <div id="cacheCountText" class="muted-sm">0 cached clips</div>
+          </div>
+          <button id="clearCacheBtn" class="btn-ghost btn-danger-text" type="button">Clear</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
