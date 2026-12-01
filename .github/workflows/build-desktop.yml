@@ -22,11 +22,18 @@ jobs:
             build_cmd: npm run build:win
             artifact_name: AudioRead-Windows-Installer
             artifact_path: dist/*.exe
+            release_files: |
+              dist/*.exe
+              dist/*.blockmap
+              dist/latest.yml
           - os: macos-latest
             os_label: macOS (.dmg)
             build_cmd: npm run build:mac
             artifact_name: AudioRead-Mac-Installer
             artifact_path: dist/*.dmg
+            release_files: |
+              dist/*.dmg
+              dist/latest-mac.yml
 
     steps:
       - name: Checkout repository
@@ -57,5 +64,6 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: ${{ matrix.artifact_path }}
+          files: ${{ matrix.release_files }}
+          fail_on_unmatched_files: false
           generate_release_notes: true

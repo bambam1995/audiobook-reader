@@ -1,6 +1,6 @@
 {
   "name": "audiobook-reader",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "AudioRead — Private AI Audiobook & eBook Reader",
   "author": "AudioRead",
   "main": "electron/main.js",
@@ -13,6 +13,7 @@
   "dependencies": {
     "@google/genai": "^2.29.1",
     "cheerio": "^1.0.0",
+    "electron-updater": "^6.8.11",
     "express": "^4.21.2",
     "jszip": "^3.10.1",
     "msedge-tts": "^2.1.1",
@@ -26,6 +27,14 @@
   "build": {
     "appId": "com.audioread.desktop",
     "productName": "AudioRead",
+    "generateUpdatesFilesForAllChannels": true,
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "bambam1995",
+        "repo": "audiobook-reader"
+      }
+    ],
     "directories": {
       "buildResources": "build",
       "output": "dist"
@@ -49,7 +58,9 @@
       "target": [
         {
           "target": "nsis",
-          "arch": ["x64"]
+          "arch": [
+            "x64"
+          ]
         }
       ],
       "icon": "build/icon.png",
@@ -69,7 +80,10 @@
       "target": [
         {
           "target": "dmg",
-          "arch": ["arm64", "x64"]
+          "arch": [
+            "arm64",
+            "x64"
+          ]
         }
       ],
       "artifactName": "${productName}-${version}-Mac-${arch}.${ext}"
