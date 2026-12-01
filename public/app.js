@@ -925,6 +925,8 @@
     document.getElementById('calibreDirInput').value = s.calibreDir || '';
     document.getElementById('globalCacheStats').textContent =
       `${appState.cacheStats.fileCount} cached clips • ${appState.cacheStats.totalMB} MB`;
+    const verBadge = document.getElementById('appVersionBadge');
+    if (verBadge && appState.appVersion) verBadge.textContent = `v${appState.appVersion}`;
 
     const net = appState.network || {};
     const links = [
@@ -1589,6 +1591,29 @@
     const code = e.target.closest('[data-copy]');
     if (!code) return;
     navigator.clipboard?.writeText(code.dataset.copy).then(() => showToast('Copied URL!'));
+  });
+
+  document.getElementById('checkUpdatesBtn')?.addEventListener('click', async () => {
+    const statusEl = document.getElementById('updateStatusText');
+    const btn = document.getElementById('checkUpdatesBtn');
+    btn.disabled = true;
+    statusEl.textContent = 'Checking GitHub Releases...';
+    try {
+      const res = await fetch('https://api.github.com/repos/bambam1995/audiobook-reader/releases/latest');
+      if (!res.ok) throw new Error('Could not reach GitHub Releases');
+      const rel = await res.json();
+      const latest = String(rel.tag_name || '').replace(/^v/i, '');
+      const current = String(appState.appVersion || '1.1.0').replace(/^v/i, '');
+      if (latest && latest !== current) {
+        statusEl.innerHTML = `New release <strong>v${escapeHtml(latest)}</strong> available — <a href="${escapeHtml(rel.html_url)}" target="_blank" rel="noopener">Download Installer</a>`;
+      } else {
+        statusEl.textContent = `You are up to date (v${current}).`;
+      }
+    } catch {
+      statusEl.innerHTML = 'View releases at <a href="https://github.com/bambam1995/audiobook-reader/releases" target="_blank" rel="noopener">GitHub Releases</a>';
+    } finally {
+      btn.disabled = false;
+    }
   });
 
   // Keyboard shortcuts (Space = play/pause, Left/Right = skip)
