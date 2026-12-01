@@ -1,5 +1,6 @@
-# Dependencies
+# Dependencies & Desktop Builds
 node_modules/
+dist/
 
 # User data, ebooks, covers, audio cache, and saved API keys
 data/

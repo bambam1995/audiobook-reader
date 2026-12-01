@@ -31,7 +31,7 @@ const PORT = process.env.PORT || 9090;
 const app = express();
 
 // --- Storage Paths ---
-const DATA_DIR = path.join(__dirname, 'data');
+const DATA_DIR = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : path.join(__dirname, 'data');
 const DB_FILE = path.join(DATA_DIR, 'audiobook-reader.json');
 const BACKUP_FILE = path.join(DATA_DIR, 'audiobook-reader.backup.json');
 const BOOKS_CONTENT_DIR = path.join(DATA_DIR, 'books');
@@ -72,7 +72,7 @@ function getDefaultProfile() {
 
 function getInitialSeedState() {
   return {
-    appName: 'Brookshire AudioRead',
+    appName: 'AudioRead',
     version: 3,
     settings: {
       engine: 'edge', // 'edge' (Free Forever $0) or 'gemini' (Google Gemini 3.8 TTS)
@@ -889,7 +889,10 @@ app.get('*', (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'index.html'));
 });
 
-async function bootstrap() {
+async function startServer(options = {}) {
+  const listenPort = options.port !== undefined ? options.port : PORT;
+  const listenHost = options.host || '0.0.0.0';
+
   if (db.books.length === 0 && fs.existsSync(db.settings.calibreDir)) {
     console.log(`📚 First launch: syncing Calibre library from ${db.settings.calibreDir}...`);
     const result = await syncCalibreDirectory(db.settings.calibreDir, {
@@ -905,22 +908,31 @@ async function bootstrap() {
     }
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
-    const net = getNetworkInfo(PORT);
-    console.log('\n============================================================');
-    console.log('   🎧 AudioRead — Remote AI Audiobook Hub');
-    console.log('============================================================');
-    console.log(`   Local Access:        ${net.localUrl}`);
-    if (net.lanUrl) {
-      console.log(`   Home Wi-Fi LAN:      ${net.lanUrl}`);
-    }
-    if (net.tailscaleUrl) {
-      console.log(`   Tailscale Remote:    ${net.tailscaleUrl} (${net.hostUrl})`);
-    }
-    console.log(`   Active Engine:       ${db.settings.engine} (${db.settings.engine === 'edge' ? db.settings.edgeVoice : db.settings.voice})`);
-    console.log(`   Library Loaded:      ${db.books.length} books`);
-    console.log('============================================================\n');
+  return new Promise((resolve, reject) => {
+    const server = app.listen(listenPort, listenHost, () => {
+      const actualPort = server.address().port;
+      const net = getNetworkInfo(actualPort);
+      console.log('\n============================================================');
+      console.log('   🎧 AudioRead — Remote AI Audiobook Hub');
+      console.log('============================================================');
+      console.log(`   Local Access:        ${net.localUrl}`);
+      if (net.lanUrl) {
+        console.log(`   Home Wi-Fi LAN:      ${net.lanUrl}`);
+      }
+      if (net.tailscaleUrl) {
+        console.log(`   Tailscale Remote:    ${net.tailscaleUrl} (${net.hostUrl})`);
+      }
+      console.log(`   Active Engine:       ${db.settings.engine} (${db.settings.engine === 'edge' ? db.settings.edgeVoice : db.settings.voice})`);
+      console.log(`   Library Loaded:      ${db.books.length} books`);
+      console.log('============================================================\n');
+      resolve({ server, port: actualPort, url: `http://127.0.0.1:${actualPort}` });
+    });
+    server.on('error', reject);
   });
 }
 
-bootstrap();
+if (require.main === module) {
+  startServer();
+}
+
+module.exports = { app, startServer };

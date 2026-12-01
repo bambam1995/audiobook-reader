@@ -1,6 +1,6 @@
 # 🎧 AudioRead — Self-Hosted AI Audiobook Reader
 
-Turn any **EPUB, PDF, or TXT** ebook (or your entire **Calibre** library) into an **Audible-style remote audiobook player** with synchronized **Kindle-style Dark Mode Book Pages**, **Custom Family Profiles**, and **300+ free forever neural voices** — running right on your **Windows PC, Mac, or Raspberry Pi**.
+Turn any **EPUB, PDF, DOCX, or TXT** ebook (or your entire **Calibre** library) into an **Audible-style remote audiobook player** with synchronized **Kindle-style Dark Mode Book Pages**, **Custom Family Profiles**, and **300+ free forever neural voices** — running right on your **Windows PC, Mac, or Raspberry Pi**.
 
 ## ✨ Features
 - **100% Free Forever Neural Voices (Default):** Powered by Microsoft Edge Neural TTS (**318 natural voices**, 47 English US/UK/AU/CA narrators) — **$0, no account, and no API key required**.
@@ -72,7 +72,7 @@ brew install node
 
 ## 📚 Adding Your Books & Setting Up Profiles
 
-1. **Upload Books:** Click **＋ Upload** in the top bar (works from both PC/Mac and your phone) to upload `.epub`, `.pdf`, or `.txt` files.
+1. **Upload Books:** Click **＋ Upload** in the top bar (works from both PC/Mac and your phone) to upload `.epub`, `.pdf`, `.docx`, or `.txt` files.
 2. **Sync a Calibre Library:** Open **⚙ Settings → Calibre Library Folder**, enter your Calibre library path (e.g., `~/Calibre Library` on Mac or `C:\Users\<You>\Calibre Library` on Windows), and click **↻ Sync Now**.
 3. **Create Custom Profiles:** Click the profile pill (**🎧 Main Library ▾**) in the top bar to create profiles, switch between them, or tap the **👤** icon on any book cover to choose which profiles it appears in.
 4. **Change Voices:** Click **⚙ Settings** to audition and pick from 20 curated audiobook narrators, load all **318 free Microsoft Edge Neural voices**, or switch to **Google Gemini 3.8 TTS** with your own API key.
