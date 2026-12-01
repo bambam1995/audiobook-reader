@@ -65,5 +65,6 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: ${{ matrix.release_files }}
+          body_path: .github/RELEASE_GUIDE.md
           fail_on_unmatched_files: false
           generate_release_notes: true
