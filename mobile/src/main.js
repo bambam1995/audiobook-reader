@@ -809,3 +809,10 @@ async function boot() {
 }
 
 boot();
+
+// Register offline Service Worker when running as web PWA (not inside native Capacitor)
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  });
+}
