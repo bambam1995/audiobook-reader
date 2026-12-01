@@ -448,6 +448,19 @@
           </div>
         </div>
 
+        <!-- Desktop App Updates & Version Selector (Electron only) -->
+        <div id="desktopUpdatesBox" class="network-box hidden" style="margin-bottom: 14px;">
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:8px;">
+            <div class="eyebrow" style="margin:0;">APP UPDATES &amp; VERSION SELECTOR</div>
+            <button id="refreshVersionsBtn" class="btn-ghost" type="button" style="padding:4px 10px; font-size:0.78rem;">↻ Check Now</button>
+          </div>
+          <p id="versionStatusText" class="muted" style="font-size:0.82rem; margin:0 0 10px 0;">Checking available versions…</p>
+          <div style="display:flex; gap:8px; align-items:center;">
+            <select id="versionSelect" class="dark-select" style="flex:1;"></select>
+            <button id="installSelectedVersionBtn" class="btn-primary" type="button" style="white-space:nowrap;">Install Selected</button>
+          </div>
+        </div>
+
         <!-- Network Access Links -->
         <div class="network-box">
           <div class="eyebrow">REMOTE ACCESS URLS</div>

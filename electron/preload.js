@@ -5,6 +5,8 @@ contextBridge.exposeInMainWorld('desktopUpdater', {
   checkForUpdates: () => ipcRenderer.invoke('updater:check'),
   downloadUpdate: () => ipcRenderer.invoke('updater:download'),
   installUpdate: () => ipcRenderer.invoke('updater:install'),
+  listReleases: () => ipcRenderer.invoke('updater:list-releases'),
+  openReleaseDownload: (url) => ipcRenderer.invoke('updater:open-download', url),
   onStatus: (callback) => {
     const handler = (_event, state) => callback(state);
     ipcRenderer.on('updater:status', handler);

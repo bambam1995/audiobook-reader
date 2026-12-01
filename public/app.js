@@ -1652,6 +1652,88 @@
 
     window.desktopUpdater.onStatus(renderUpdateBtn);
     window.desktopUpdater.getState().then(renderUpdateBtn).catch(() => {});
+
+    // Settings Modal: Version Selector
+    const updatesBox = document.getElementById('desktopUpdatesBox');
+    const versionSelect = document.getElementById('versionSelect');
+    const versionStatusText = document.getElementById('versionStatusText');
+    const refreshVersionsBtn = document.getElementById('refreshVersionsBtn');
+    const installSelectedBtn = document.getElementById('installSelectedVersionBtn');
+    let cachedReleases = [];
+    let currentInstalledVersion = '';
+
+    if (updatesBox) {
+      updatesBox.classList.remove('hidden');
+
+      const loadVersionsList = async () => {
+        if (!versionSelect || !versionStatusText) return;
+        versionStatusText.textContent = 'Checking GitHub Releases…';
+        if (refreshVersionsBtn) refreshVersionsBtn.disabled = true;
+        try {
+          const data = await window.desktopUpdater.listReleases();
+          cachedReleases = data.releases || [];
+          currentInstalledVersion = data.currentVersion || '';
+          if (cachedReleases.length === 0) {
+            versionSelect.innerHTML = `<option value="">No releases found</option>`;
+            versionStatusText.textContent = `Current version: v${currentInstalledVersion || '?'}`;
+            return;
+          }
+          versionSelect.innerHTML = cachedReleases.map((r) => {
+            const tags = [];
+            if (r.isLatest) tags.push('Latest');
+            if (r.version === currentInstalledVersion) tags.push('Current');
+            const suffix = tags.length ? ` (${tags.join(' • ')})` : '';
+            return `<option value="${escapeHtml(r.version)}">v${escapeHtml(r.version)}${suffix}</option>`;
+          }).join('');
+          const latest = cachedReleases[0];
+          versionStatusText.textContent = latest.version === currentInstalledVersion
+            ? `Installed: v${currentInstalledVersion} — You're on the latest version!`
+            : `Installed: v${currentInstalledVersion} • Latest available: v${latest.version}`;
+        } catch (err) {
+          versionStatusText.textContent = `Could not load versions (${err.message})`;
+        } finally {
+          if (refreshVersionsBtn) refreshVersionsBtn.disabled = false;
+        }
+      };
+
+      if (refreshVersionsBtn) {
+        refreshVersionsBtn.addEventListener('click', loadVersionsList);
+      }
+
+      if (installSelectedBtn && versionSelect) {
+        installSelectedBtn.addEventListener('click', async () => {
+          const chosen = cachedReleases.find(r => r.version === versionSelect.value);
+          if (!chosen) return;
+          if (chosen.version === currentInstalledVersion) {
+            showToast(`You are already running v${currentInstalledVersion}!`);
+            return;
+          }
+          // On Windows, if choosing Latest and autoUpdater already sees it, use 1-click in-app updater
+          if (
+            latestUpdateState &&
+            latestUpdateState.platform === 'win32' &&
+            chosen.isLatest &&
+            latestUpdateState.version === chosen.version
+          ) {
+            if (latestUpdateState.status === 'ready') {
+              window.desktopUpdater.installUpdate();
+            } else if (latestUpdateState.status === 'available') {
+              window.desktopUpdater.downloadUpdate();
+              showToast(`Downloading AudioRead v${chosen.version}… watch the top bar!`);
+            }
+            return;
+          }
+          // Otherwise (older rollback version, or Mac .dmg), open that version's direct installer download
+          await window.desktopUpdater.openReleaseDownload(chosen.downloadUrl);
+          showToast(`Opening installer download for v${chosen.version}…`);
+        });
+      }
+
+      // Refresh the version list whenever the user opens Settings
+      document.getElementById('openSettingsBtn')?.addEventListener('click', () => {
+        loadVersionsList();
+      });
+    }
   }
 
   // Boot!

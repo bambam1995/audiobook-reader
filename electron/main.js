@@ -45,12 +45,12 @@ function compareSemver(a, b) {
   return 0;
 }
 
-function fetchLatestGithubRelease() {
+function fetchGithubJson(apiPath) {
   return new Promise((resolve, reject) => {
     const req = https.get(
       {
         hostname: 'api.github.com',
-        path: `/repos/${GITHUB_OWNER}/${GITHUB_REPO}/releases/latest`,
+        path: apiPath,
         headers: {
           'User-Agent': `AudioRead/${app.getVersion()}`,
           'Accept': 'application/vnd.github+json'
@@ -78,6 +78,54 @@ function fetchLatestGithubRelease() {
       reject(new Error('Update check timed out'));
     });
   });
+}
+
+function fetchLatestGithubRelease() {
+  return fetchGithubJson(`/repos/${GITHUB_OWNER}/${GITHUB_REPO}/releases/latest`);
+}
+
+function pickInstallerAsset(release) {
+  const assets = Array.isArray(release?.assets) ? release.assets : [];
+  if (process.platform === 'win32') {
+    return assets.find(a => a.name.endsWith('.exe')) || null;
+  }
+  if (process.platform === 'darwin') {
+    const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
+    return (
+      assets.find(a => a.name.endsWith(`Mac-${arch}.dmg`)) ||
+      assets.find(a => a.name.endsWith('.dmg')) ||
+      null
+    );
+  }
+  return null;
+}
+
+async function listAvailableReleases() {
+  const raw = await fetchGithubJson(`/repos/${GITHUB_OWNER}/${GITHUB_REPO}/releases?per_page=15`);
+  const releases = (Array.isArray(raw) ? raw : [])
+    .filter(r => !r.draft)
+    .map(r => {
+      const version = String(r.tag_name || '').replace(/^v/i, '');
+      const asset = pickInstallerAsset(r);
+      return {
+        tag: r.tag_name,
+        version,
+        publishedAt: r.published_at,
+        downloadUrl: asset ? asset.browser_download_url : r.html_url,
+        hasDirectInstaller: Boolean(asset),
+        releaseUrl: r.html_url
+      };
+    })
+    .filter(r => r.version);
+
+  // Sort newest semantic version first
+  releases.sort((a, b) => compareSemver(b.version, a.version));
+  if (releases.length > 0) releases[0].isLatest = true;
+  return {
+    currentVersion: app.getVersion(),
+    platform: process.platform,
+    releases
+  };
 }
 
 async function checkMacUpdate(manual = false) {
@@ -260,6 +308,28 @@ function registerUpdaterIpc() {
       autoUpdater.quitAndInstall(false, true);
     }
     return updateState;
+  });
+
+  ipcMain.handle('updater:list-releases', async () => {
+    try {
+      const data = await listAvailableReleases();
+      // Also refresh autoUpdater silently on Windows so clicking Latest uses 1-click install
+      if (app.isPackaged && process.platform === 'win32') {
+        isManualUpdateCheck = false;
+        autoUpdater.checkForUpdates().catch(() => {});
+      }
+      return data;
+    } catch (err) {
+      return { currentVersion: app.getVersion(), platform: process.platform, releases: [], error: err.message };
+    }
+  });
+
+  ipcMain.handle('updater:open-download', async (_event, url) => {
+    if (typeof url === 'string' && url.startsWith('https://github.com/')) {
+      shell.openExternal(url);
+      return { ok: true };
+    }
+    return { ok: false };
   });
 }
 
