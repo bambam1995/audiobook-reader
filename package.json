@@ -1,7 +1,7 @@
 {
   "name": "audiobook-reader",
   "version": "1.0.0",
-  "description": "Remote Audible-style eBook reader powered by Google Gemini 3.8 TTS voices",
+  "description": "Remote Audible-style eBook reader powered by Microsoft Edge Neural TTS",
   "main": "server.js",
   "scripts": {
     "start": "node server.js"
