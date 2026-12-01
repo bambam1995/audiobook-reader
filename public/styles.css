@@ -79,6 +79,26 @@ a { color: var(--sky); }
   box-shadow: 0 4px 16px var(--accent-glow);
 }
 
+.brand-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.version-badge {
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: var(--muted);
+  background: rgba(148, 163, 184, 0.12);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  padding: 2px 7px;
+  border-radius: 999px;
+  letter-spacing: 0.02em;
+}
+.version-badge:empty {
+  display: none;
+}
+
 .brand-text h1 {
   margin: 0;
   font-size: 1.05rem;
@@ -1292,7 +1312,27 @@ button, .icon-btn, label.btn-secondary {
     gap: 8px;
   }
   .brand-icon { width: 34px; height: 34px; font-size: 1.05rem; border-radius: 10px; }
-  .brand-text h1 { font-size: 0.95rem; }
+  .brand-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.version-badge {
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: var(--muted);
+  background: rgba(148, 163, 184, 0.12);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  padding: 2px 7px;
+  border-radius: 999px;
+  letter-spacing: 0.02em;
+}
+.version-badge:empty {
+  display: none;
+}
+
+.brand-text h1 { font-size: 0.95rem; }
   .brand-sub, .icon-btn .btn-label, .nav-label { display: none; }
   .pill-btn { padding: 6px 10px; font-size: 0.74rem; max-width: 140px; }
   .pill-btn span:last-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

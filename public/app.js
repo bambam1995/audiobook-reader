@@ -93,6 +93,9 @@
     autoScroll = appState.settings.autoScroll !== false;
     audioEl.playbackRate = appState.settings.playbackRate || 1.0;
 
+    const verEl = document.getElementById('appVersionBadge');
+    if (verEl && appState.appVersion) verEl.textContent = `v${appState.appVersion}`;
+
     updateProfilePill();
     updateHeaderStatus();
     populateSettingsUI();

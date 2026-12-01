@@ -28,6 +28,7 @@ process.on('uncaughtException', (err) => console.error('⚠️ [uncaughtExceptio
 process.on('unhandledRejection', (reason) => console.error('⚠️ [unhandledRejection]:', reason));
 
 const PORT = process.env.PORT || 9090;
+const APP_VERSION = require('./package.json').version;
 const app = express();
 
 // --- Storage Paths ---
@@ -281,6 +282,7 @@ app.get('/api/state', (req, res) => {
 
   res.json({
     appName: db.appName,
+    appVersion: APP_VERSION,
     profiles: db.profiles,
     activeProfileId,
     books: db.books,
