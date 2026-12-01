@@ -931,6 +931,10 @@ app.delete('/api/books/:bookId', (req, res) => {
 app.post('/api/calibre/sync', async (req, res) => {
   try {
     const targetDir = (req.body?.calibreDir || db.settings.calibreDir || DEFAULT_CALIBRE_DIR).trim();
+    if (req.body?.calibreDir && req.body.calibreDir.trim() !== db.settings.calibreDir) {
+      db.settings.calibreDir = req.body.calibreDir.trim();
+      saveDb();
+    }
     const forceReindex = Boolean(req.body?.forceReindex);
     const targetProfile = req.body?.profileId;
     const defaultProfileId = (targetProfile && targetProfile !== 'all' && db.profiles.some(p => p.id === targetProfile))

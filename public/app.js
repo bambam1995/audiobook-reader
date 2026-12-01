@@ -1543,7 +1543,7 @@
     }
   });
 
-  document.getElementById('saveSettingsBtn').addEventListener('click', async () => {
+  async function saveAllSettings() {
     const payload = {
       engine: document.getElementById('engineSelect').value,
       edgeVoice: document.getElementById('edgeVoiceSelect').value,
@@ -1572,7 +1572,22 @@
         updatePassageUI();
       }
       closeModal('settingsModal');
-      showToast('✅ Voice & settings saved!');
+      showToast('✅ All settings saved!');
+    } catch (err) {
+      showToast(err.message, 4000);
+    }
+  }
+
+  document.getElementById('saveSettingsBtn').addEventListener('click', saveAllSettings);
+  document.getElementById('saveSettingsBottomBtn')?.addEventListener('click', saveAllSettings);
+  document.getElementById('cloudAutoSyncToggle')?.addEventListener('change', async (e) => {
+    try {
+      await api('/api/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ cloudAutoSync: Boolean(e.target.checked) })
+      });
+      showToast(e.target.checked ? '✅ Auto-sync enabled (every 10 min)' : 'Auto-sync disabled');
     } catch (err) {
       showToast(err.message, 4000);
     }
