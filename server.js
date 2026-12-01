@@ -27,10 +27,8 @@ const {
 process.on('uncaughtException', (err) => console.error('⚠️ [uncaughtException]:', err));
 process.on('unhandledRejection', (reason) => console.error('⚠️ [unhandledRejection]:', reason));
 
-const pkg = require('./package.json');
-const APP_VERSION = pkg.version || '1.1.0';
 const PORT = process.env.PORT || 9090;
-const APP_VERSION = require('./package.json').version;
+const APP_VERSION = require('./package.json').version || '1.1.0';
 const app = express();
 
 // --- Storage Paths ---
