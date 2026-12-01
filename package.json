@@ -1,7 +1,7 @@
 {
   "name": "audiobook-reader",
   "version": "1.0.0",
-  "description": "AudioRead — Private AI Audiobook & eBook Reader powered by Microsoft Edge Neural & Gemini TTS",
+  "description": "AudioRead — Private AI Audiobook & eBook Reader",
   "author": "AudioRead",
   "main": "electron/main.js",
   "scripts": {
