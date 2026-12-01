@@ -1,6 +1,6 @@
 {
   "name": "audiobook-reader",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "AudioRead — Private AI Audiobook & eBook Reader",
   "author": "AudioRead",
   "main": "electron/main.js",
@@ -47,6 +47,7 @@
       "build/icon.png",
       "!data/**/*",
       "!dist/**/*",
+      "!mobile/**/*",
       "!*.zip",
       "!deploy_to_pi.*",
       "!create_pi_bundle.bat",

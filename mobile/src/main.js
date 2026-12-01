@@ -786,7 +786,7 @@ async function boot() {
     data.settings.googleDriveUrl = url;
     await saveSettings(data.settings);
     try {
-      const res = await syncGoogleDriveOnPhone(url, data.books, activeProfileId, (msg) => showToast(msg, 3000));
+      const res = await syncGoogleDriveOnPhone(url, data.books, activeProfileId, (msg) => showToast(msg, 3000), data.settings.geminiApiKey);
       for (const item of res.imported) {
         await saveBook(item.meta, item.chapters, item.totalPages);
         data.books.push(item.meta);
