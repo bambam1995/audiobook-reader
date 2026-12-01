@@ -1,5 +1,5 @@
 {
-  "name": "brookshire-audiobook-reader",
+  "name": "audiobook-reader",
   "version": "1.0.0",
   "description": "Remote Audible-style eBook reader powered by Google Gemini 3.8 TTS voices",
   "main": "server.js",
