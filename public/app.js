@@ -274,6 +274,7 @@
     } else if (autoPlay && !isPlaying) {
       playCurrentChunk();
     }
+    checkActiveBookPregen(bookId);
   }
 
   async function loadChapter(chapterIdx, chunkIdx = 0, autoPlay = false) {
@@ -717,7 +718,14 @@
     }
   }
 
-  // --- Pre-generate Chapter ---
+  // --- Pre-generate Chapter or Entire Book ---
+  function setPregenButtonsDisabled(disabled) {
+    const chBtn = document.getElementById('pregenChapterBtn');
+    const bkBtn = document.getElementById('pregenBookBtn');
+    if (chBtn) chBtn.disabled = disabled;
+    if (bkBtn) bkBtn.disabled = disabled;
+  }
+
   async function startPregenChapter() {
     if (!currentBook || !currentChapterData) return;
     const engine = appState.settings.engine || 'edge';
@@ -726,8 +734,7 @@
       openModal('settingsModal');
       return;
     }
-    const btn = document.getElementById('pregenChapterBtn');
-    btn.disabled = true;
+    setPregenButtonsDisabled(true);
 
     try {
       const res = await api(`/api/books/${encodeURIComponent(currentBook.id)}/chapters/${currentChapterIndex}/pregenerate`, {
@@ -745,9 +752,56 @@
       document.getElementById('pregenProgressWrap').classList.remove('hidden');
       pollPregenJob();
     } catch (err) {
-      btn.disabled = false;
+      setPregenButtonsDisabled(false);
       showToast(err.message, 4000);
     }
+  }
+
+  async function startPregenBook() {
+    if (!currentBook) return;
+    const engine = appState.settings.engine || 'edge';
+    if (engine === 'gemini' && !appState.settings.hasApiKey) {
+      showToast('Add your Gemini API key or switch to Free Edge Neural TTS in Settings.');
+      openModal('settingsModal');
+      return;
+    }
+    if (engine === 'gemini' && !confirm(`Pre-generate the ENTIRE book "${currentBook.title}" (${currentBook.totalChunks} passages) using Gemini API? (Free Edge Neural TTS is recommended for whole-book caching.)`)) {
+      return;
+    }
+    setPregenButtonsDisabled(true);
+
+    try {
+      const res = await api(`/api/books/${encodeURIComponent(currentBook.id)}/pregenerate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          engine,
+          edgeVoice: appState.settings.edgeVoice,
+          voice: appState.settings.voice,
+          model: appState.settings.model,
+          style: appState.settings.style
+        })
+      });
+      activePregenJobId = res.jobId;
+      document.getElementById('pregenProgressWrap').classList.remove('hidden');
+      showToast(`📚 Pre-generating entire book in background on server! You can keep listening or close this tab.`, 4500);
+      pollPregenJob();
+    } catch (err) {
+      setPregenButtonsDisabled(false);
+      showToast(err.message, 4000);
+    }
+  }
+
+  async function checkActiveBookPregen(bookId) {
+    try {
+      const res = await api(`/api/books/${encodeURIComponent(bookId)}/pregenerate/active`);
+      if (res.active && res.job) {
+        activePregenJobId = res.job.id;
+        setPregenButtonsDisabled(true);
+        document.getElementById('pregenProgressWrap').classList.remove('hidden');
+        pollPregenJob();
+      }
+    } catch { /* ignore */ }
   }
 
   function pollPregenJob() {
@@ -758,31 +812,35 @@
         const job = await api(`/api/pregenerate/${activePregenJobId}`);
         const pct = job.total > 0 ? Math.round((job.completed / job.total) * 100) : 0;
         document.getElementById('pregenProgressBar').style.width = `${pct}%`;
+        const prefix = job.scope === 'book' ? `Ch ${job.currentChapter}/${job.chapterCount} • ` : '';
         document.getElementById('pregenStatusLabel').textContent =
-          `${job.completed} / ${job.total} passages cached (${pct}%)`;
+          `${prefix}${job.completed} / ${job.total} passages (${pct}%)`;
 
         if (job.status !== 'running') {
           clearInterval(pregenPollTimer);
           activePregenJobId = null;
-          document.getElementById('pregenChapterBtn').disabled = false;
+          setPregenButtonsDisabled(false);
           if (job.status === 'done') {
-            showToast('✅ Chapter fully cached for instant playback!');
-            // Refresh chapter cache markers
-            const refreshed = await api(`/api/books/${encodeURIComponent(currentBook.id)}/chapters/${currentChapterIndex}`);
-            currentChapterData = refreshed;
-            updateChapterCacheLabel();
-            renderTranscript();
-            updatePassageUI();
+            showToast(job.scope === 'book'
+              ? '✅ Entire book fully cached for instant playback!'
+              : '✅ Chapter fully cached for instant playback!');
+            if (currentBook) {
+              const refreshed = await api(`/api/books/${encodeURIComponent(currentBook.id)}/chapters/${currentChapterIndex}`);
+              currentChapterData = refreshed;
+              updateChapterCacheLabel();
+              renderTranscript();
+              updatePassageUI();
+            }
           } else if (job.status === 'error') {
             showToast(`Pre-generation error: ${job.error}`, 5000);
           } else {
             showToast('Pre-generation cancelled.');
           }
-          setTimeout(() => document.getElementById('pregenProgressWrap').classList.add('hidden'), 2000);
+          setTimeout(() => document.getElementById('pregenProgressWrap').classList.add('hidden'), 2500);
         }
       } catch {
         clearInterval(pregenPollTimer);
-        document.getElementById('pregenChapterBtn').disabled = false;
+        setPregenButtonsDisabled(false);
       }
     }, 1200);
   }
@@ -975,6 +1033,7 @@
   document.getElementById('sleepBtn').addEventListener('click', cycleSleepTimer);
   document.getElementById('voiceQuickBtn').addEventListener('click', () => openModal('settingsModal'));
   document.getElementById('pregenChapterBtn').addEventListener('click', startPregenChapter);
+  document.getElementById('pregenBookBtn')?.addEventListener('click', startPregenBook);
   document.getElementById('cancelPregenBtn').addEventListener('click', async () => {
     if (activePregenJobId) {
       await api(`/api/pregenerate/${activePregenJobId}/cancel`, { method: 'POST' });

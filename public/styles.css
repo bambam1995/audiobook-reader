@@ -745,7 +745,19 @@ button, .icon-btn, label.btn-secondary {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+  flex-wrap: wrap;
 }
+.pregen-btn-group {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.btn-accent-sm {
+  background: rgba(245, 158, 11, 0.14);
+  color: #fcd34d;
+  border-color: rgba(245, 158, 11, 0.4);
+}
+.btn-accent-sm:hover { background: rgba(245, 158, 11, 0.25); }
 .pregen-title { font-size: 0.84rem; font-weight: 700; }
 .pregen-progress { margin-top: 10px; }
 .pregen-progress-row {

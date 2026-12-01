@@ -173,14 +173,17 @@
             <p id="mobileSnippetText" class="mobile-snippet-text">Tap Play to begin listening...</p>
           </button>
 
-          <!-- Pre-generate Chapter Bar -->
+          <!-- Pre-generate Chapter / Entire Book Bar -->
           <div class="pregen-box">
             <div class="pregen-header">
               <div>
                 <div class="pregen-title">Smart Audio Cache</div>
                 <div id="cacheChapterStats" class="muted-sm">0 / 0 passages cached</div>
               </div>
-              <button id="pregenChapterBtn" class="btn-secondary-sm">⚡ Pre-generate Chapter</button>
+              <div class="pregen-btn-group">
+                <button id="pregenChapterBtn" class="btn-secondary-sm" title="Pre-generate current chapter">⚡ Chapter</button>
+                <button id="pregenBookBtn" class="btn-secondary-sm btn-accent-sm" title="Pre-generate entire book in background on server">📚 Entire Book</button>
+              </div>
             </div>
             <div id="pregenProgressWrap" class="pregen-progress hidden">
               <div class="progress-track">

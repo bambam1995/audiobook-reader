@@ -582,6 +582,122 @@ app.get('/api/books/:bookId/chapters/:chapterIndex/chunks/:chunkIndex/audio', as
   }
 });
 
+// Background whole-book pre-generation (runs on server even if browser/phone closes!)
+app.post('/api/books/:bookId/pregenerate', (req, res) => {
+  const { bookId } = req.params;
+  const engine = req.body?.engine || db.settings.engine || 'edge';
+
+  if (engine === 'gemini' && !getEffectiveApiKey()) {
+    return res.status(400).json({ error: 'Gemini API key is not configured. Switch to Free Edge Neural TTS or add a Gemini key in Settings.' });
+  }
+
+  // Reuse existing running book job if one is already active for this book
+  for (const existing of pregenJobs.values()) {
+    if (existing.bookId === bookId && existing.scope === 'book' && existing.status === 'running') {
+      return res.json({ jobId: existing.id, total: existing.total, resumed: true });
+    }
+  }
+
+  const content = getBookContent(bookId);
+  if (!content || !Array.isArray(content.chapters) || content.chapters.length === 0) {
+    return res.status(404).json({ error: 'Book content not found' });
+  }
+
+  const tasks = [];
+  content.chapters.forEach((ch, chIdx) => {
+    (ch.chunks || []).forEach((rawCh, ckIdx) => {
+      const text = typeof rawCh === 'string' ? rawCh : rawCh?.text;
+      if (text && text.trim()) {
+        tasks.push({ chIdx, ckIdx, chapterTitle: ch.title, text });
+      }
+    });
+  });
+
+  const jobId = `bookjob-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
+  const job = {
+    id: jobId,
+    scope: 'book',
+    bookId,
+    chapterCount: content.chapters.length,
+    currentChapter: 1,
+    currentChapterTitle: content.chapters[0]?.title || '',
+    total: tasks.length,
+    completed: 0,
+    cachedHits: 0,
+    failedCount: 0,
+    status: 'running',
+    error: null,
+    cancelled: false
+  };
+  pregenJobs.set(jobId, job);
+
+  const edgeVoice = req.body?.edgeVoice || db.settings.edgeVoice;
+  const voice = req.body?.voice || db.settings.voice;
+  const model = req.body?.model || db.settings.model;
+  const style = req.body?.style !== undefined ? req.body.style : db.settings.style;
+  const concurrency = engine === 'edge' ? 3 : 1;
+
+  (async () => {
+    let cursor = 0;
+    const worker = async () => {
+      while (cursor < tasks.length) {
+        if (job.cancelled) return;
+        const idx = cursor++;
+        const item = tasks[idx];
+        job.currentChapter = item.chIdx + 1;
+        job.currentChapterTitle = item.chapterTitle || `Chapter ${item.chIdx + 1}`;
+
+        let attempt = 0;
+        let ok = false;
+        while (attempt < 2 && !ok && !job.cancelled) {
+          attempt++;
+          try {
+            const r = await generateAudioForEngine({
+              bookId,
+              text: item.text,
+              engine,
+              edgeVoice,
+              voice,
+              model,
+              style
+            });
+            if (r.cached) job.cachedHits++;
+            ok = true;
+          } catch (err) {
+            if (attempt >= 2) {
+              job.failedCount++;
+              console.warn(`Pre-gen warning (${bookId} ch${item.chIdx}#${item.ckIdx}):`, err.message);
+            } else {
+              await new Promise(r => setTimeout(r, 800));
+            }
+          }
+        }
+        job.completed++;
+      }
+    };
+
+    try {
+      await Promise.all(Array.from({ length: concurrency }, () => worker()));
+      job.status = job.cancelled ? 'cancelled' : 'done';
+    } catch (err) {
+      job.status = 'error';
+      job.error = err.message;
+    }
+  })();
+
+  res.json({ jobId, total: job.total });
+});
+
+app.get('/api/books/:bookId/pregenerate/active', (req, res) => {
+  const { bookId } = req.params;
+  for (const job of pregenJobs.values()) {
+    if (job.bookId === bookId && job.status === 'running') {
+      return res.json({ active: true, job });
+    }
+  }
+  res.json({ active: false, job: null });
+});
+
 // Background chapter pre-generation
 app.post('/api/books/:bookId/chapters/:chapterIndex/pregenerate', (req, res) => {
   const { bookId } = req.params;
