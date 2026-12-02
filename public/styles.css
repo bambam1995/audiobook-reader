@@ -29,6 +29,7 @@ html, body {
   color: var(--text);
   font-family: var(--font-sans);
   min-height: 100vh;
+  overflow-x: hidden;
   -webkit-font-smoothing: antialiased;
 }
 
@@ -418,6 +419,48 @@ button, .icon-btn, label.btn-secondary {
   color: var(--text-soft);
   border: 1px solid rgba(255, 255, 255, 0.12);
 }
+.book-audio-badge {
+  position: absolute;
+  left: 8px;
+  bottom: 10px;
+  font-size: 0.66rem;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(11, 15, 25, 0.86);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: var(--text-soft);
+}
+.book-audio-badge.ready {
+  background: rgba(16, 185, 129, 0.22);
+  border-color: rgba(16, 185, 129, 0.55);
+  color: #6ee7b7;
+}
+.book-audio-badge.building {
+  background: rgba(245, 158, 11, 0.22);
+  border-color: rgba(245, 158, 11, 0.55);
+  color: #fde68a;
+}
+.book-finished-badge {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  font-size: 0.66rem;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(16, 185, 129, 0.28);
+  border: 1px solid rgba(52, 211, 153, 0.65);
+  color: #6ee7b7;
+  backdrop-filter: blur(4px);
+}
+.book-card.is-finished .progress-fill {
+  background: linear-gradient(90deg, #10b981, #34d399);
+}
+.book-status-finished {
+  color: #6ee7b7;
+  font-weight: 700;
+}
 
 .book-profile-btn {
   position: absolute;
@@ -796,6 +839,12 @@ button, .icon-btn, label.btn-secondary {
   border-color: rgba(245, 158, 11, 0.4);
 }
 .btn-accent-sm:hover { background: rgba(245, 158, 11, 0.25); }
+.btn-danger-sm {
+  background: rgba(244, 63, 94, 0.12);
+  color: #fda4af;
+  border-color: rgba(244, 63, 94, 0.35);
+}
+.btn-danger-sm:hover { background: rgba(244, 63, 94, 0.24); }
 .pregen-title { font-size: 0.84rem; font-weight: 700; }
 .pregen-progress { margin-top: 10px; }
 .pregen-progress-row {
@@ -1281,6 +1330,107 @@ button, .icon-btn, label.btn-secondary {
   box-shadow: 0 4px 16px var(--accent-glow);
 }
 
+.time-remaining-line {
+  margin-top: 6px;
+  font-size: 0.76rem;
+  color: var(--muted);
+  letter-spacing: 0.01em;
+}
+
+.chunk-item.highlighted {
+  border-left: 3px solid var(--accent);
+  background: rgba(245, 158, 11, 0.08);
+}
+
+/* Pronunciation pills */
+.pron-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+.pron-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  font-size: 0.78rem;
+  color: var(--text-soft);
+}
+.pron-chip button {
+  background: none;
+  color: var(--rose);
+  font-size: 0.78rem;
+  padding: 0 2px;
+}
+
+/* Car / Driving Mode Full-Screen Overlay */
+.car-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  background: #05080f;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: calc(20px + env(safe-area-inset-top, 0px)) 20px calc(24px + env(safe-area-inset-bottom, 0px));
+}
+.car-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+}
+.car-meta { min-width: 0; }
+.car-title { font-size: 1.35rem; font-weight: 800; color: #fff; }
+.car-sub { font-size: 0.95rem; color: var(--muted); margin-top: 4px; }
+.car-exit { font-size: 1rem; padding: 10px 16px; border: 1px solid var(--border); }
+
+.car-controls {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 24px;
+}
+.car-skip-btn {
+  width: 88px;
+  height: 88px;
+  border-radius: 50%;
+  background: var(--card);
+  border: 2px solid var(--border);
+  color: #fff;
+  font-size: 1.5rem;
+  font-weight: 700;
+  line-height: 1.1;
+}
+.car-skip-btn span { font-size: 0.85rem; color: var(--muted); }
+.car-play-btn {
+  width: 132px;
+  height: 132px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #f59e0b, #ea580c);
+  color: #0b0f19;
+  font-size: 3.2rem;
+  box-shadow: 0 12px 40px var(--accent-glow);
+}
+.car-skip-btn:active, .car-play-btn:active, .car-action-btn:active { transform: scale(0.93); }
+
+.car-footer { display: flex; justify-content: center; }
+.car-action-btn {
+  width: 100%;
+  max-width: 380px;
+  padding: 18px;
+  border-radius: 16px;
+  background: var(--card);
+  border: 2px solid var(--border);
+  color: #fff;
+  font-size: 1.1rem;
+  font-weight: 700;
+}
+
 /* Mobile Responsive */
 @media (max-width: 920px) {
   .player-layout {
@@ -1332,11 +1482,12 @@ button, .icon-btn, label.btn-secondary {
   display: none;
 }
 
-.brand-text h1 { font-size: 0.95rem; }
-  .brand-sub, .icon-btn .btn-label, .nav-label { display: none; }
-  .pill-btn { padding: 6px 10px; font-size: 0.74rem; max-width: 140px; }
-  .pill-btn span:last-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .icon-btn { width: 38px; height: 38px; padding: 0; justify-content: center; font-size: 1rem; }
+.brand-text h1 { font-size: 0.92rem; }
+  .brand-sub, .icon-btn .btn-label, .nav-label, .version-badge, #apiStatusPill { display: none; }
+  .topbar-actions { gap: 6px; flex-shrink: 0; }
+  .pill-btn { padding: 6px 9px; font-size: 0.74rem; max-width: 118px; }
+  .pill-btn span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .icon-btn { width: 36px; height: 36px; padding: 0; justify-content: center; font-size: 0.95rem; }
 
   .view { padding: 12px 12px calc(110px + env(safe-area-inset-bottom, 0px)); }
 

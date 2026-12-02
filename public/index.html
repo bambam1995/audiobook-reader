@@ -88,6 +88,13 @@
         <select id="authorFilter" class="dark-select" aria-label="Filter by Author">
           <option value="">All Authors</option>
         </select>
+        <select id="statusFilter" class="dark-select" aria-label="Filter by Status">
+          <option value="">All Status</option>
+          <option value="ready">✓ Audio Ready</option>
+          <option value="listening">🎧 Listening</option>
+          <option value="finished">🏆 Finished</option>
+          <option value="unstarted">✨ Unstarted</option>
+        </select>
         <div class="lib-count" id="libraryCount">0 books</div>
       </section>
 
@@ -112,14 +119,13 @@
           <button id="modeReadBtn" class="mode-tab" data-mode="read">📖 Read</button>
         </div>
         <div class="player-nav-right">
-          <button id="playerProfilesBtn" class="btn-ghost" title="Assign book to profiles">👤</button>
-          <button id="openChaptersBtn" class="btn-ghost" title="Chapters & Bookmarks">☰ <span class="nav-label">Chapters</span></button>
-          <button id="deleteBookBtn" class="btn-ghost btn-danger-text" title="Remove book from library">🗑</button>
+          <button id="openChaptersBtn" class="btn-ghost" title="Chapters, Bookmarks & Notes">☰ <span class="nav-label">Chapters</span></button>
+          <button id="openBookActionsBtn" class="btn-ghost" title="Book Options, Voice & Cache">⋯</button>
         </div>
       </div>
 
       <div id="playerLayout" class="player-layout mobile-mode-player">
-        <!-- Left Column: Audible-style Player -->
+        <!-- Left Column: Minimalist Audible-style Player -->
         <section class="player-card">
           <div class="player-cover-stage">
             <div class="cover-frame" id="playerCoverFrame">
@@ -133,6 +139,7 @@
                 <span id="playerChapterTitle">Chapter 1</span>
                 <span>▾</span>
               </button>
+              <div id="timeRemainingLine" class="time-remaining-line"></div>
             </div>
           </div>
 
@@ -149,7 +156,7 @@
           <!-- Status Banner -->
           <div id="ttsStatusBar" class="tts-status-bar hidden">
             <span class="spinner"></span>
-            <span id="ttsStatusText">Generating studio voice with Gemini 3.8...</span>
+            <span id="ttsStatusText">Generating voice...</span>
           </div>
 
           <!-- Main Transport Controls -->
@@ -163,45 +170,33 @@
             <button id="nextChunkBtn" class="ctrl-btn" title="Next Passage">⏭</button>
           </div>
 
-          <!-- Secondary Controls Row -->
+          <!-- Minimal 4-Pill Quick Controls -->
           <div class="secondary-controls">
             <button id="speedBtn" class="chip-btn" title="Playback Speed">1.0x</button>
             <button id="sleepBtn" class="chip-btn" title="Sleep Timer">🌙 Off</button>
-            <button id="voiceQuickBtn" class="chip-btn" title="Change Voice">🎙 Andrew</button>
-            <button id="addBookmarkBtn" class="chip-btn" title="Bookmark this spot">🔖 Save</button>
+            <button id="carModeBtn" class="chip-btn" title="Car / Driving Mode">🚗 Car</button>
+            <button id="addNoteBtn" class="chip-btn" title="Highlight & Note">✨ Note</button>
+          </div>
+
+          <!-- Compact Live Pre-Gen Progress (only visible while actively caching) -->
+          <div id="pregenProgressWrap" class="pregen-progress hidden" style="margin-bottom:12px;">
+            <div class="progress-track">
+              <div id="pregenProgressBar" class="progress-fill accent-emerald" style="width: 0%"></div>
+            </div>
+            <div class="pregen-progress-row">
+              <span id="pregenStatusLabel" class="muted-sm">Caching...</span>
+              <button id="cancelPregenBtn" class="link-btn">Cancel</button>
+            </div>
           </div>
 
           <!-- Mobile Now-Reading Snippet (tap to switch to Read-Along) -->
           <button id="mobileSnippetCard" class="mobile-snippet-card" type="button">
             <div class="mobile-snippet-head">
               <span class="eyebrow">NOW READING</span>
-              <span class="muted-sm">Tap for full text →</span>
+              <span class="muted-sm">Tap for full page →</span>
             </div>
             <p id="mobileSnippetText" class="mobile-snippet-text">Tap Play to begin listening...</p>
           </button>
-
-          <!-- Pre-generate Chapter / Entire Book Bar -->
-          <div class="pregen-box">
-            <div class="pregen-header">
-              <div>
-                <div class="pregen-title">Smart Audio Cache</div>
-                <div id="cacheChapterStats" class="muted-sm">0 / 0 passages cached</div>
-              </div>
-              <div class="pregen-btn-group">
-                <button id="pregenChapterBtn" class="btn-secondary-sm" title="Pre-generate current chapter">⚡ Chapter</button>
-                <button id="pregenBookBtn" class="btn-secondary-sm btn-accent-sm" title="Pre-generate entire book in background on server">📚 Entire Book</button>
-              </div>
-            </div>
-            <div id="pregenProgressWrap" class="pregen-progress hidden">
-              <div class="progress-track">
-                <div id="pregenProgressBar" class="progress-fill accent-emerald" style="width: 0%"></div>
-              </div>
-              <div class="pregen-progress-row">
-                <span id="pregenStatusLabel" class="muted-sm">Caching...</span>
-                <button id="cancelPregenBtn" class="link-btn">Cancel</button>
-              </div>
-            </div>
-          </div>
         </section>
 
         <!-- Right Column: Interactive Read-Along Book Page -->
@@ -324,7 +319,7 @@
     </div>
   </div>
 
-  <!-- CHAPTERS & BOOKMARKS DRAWER -->
+  <!-- CHAPTERS, BOOKMARKS & NOTES DRAWER -->
   <div id="chaptersModal" class="modal-backdrop hidden">
     <div class="modal-panel drawer-panel">
       <div class="modal-header">
@@ -334,6 +329,7 @@
       <div class="drawer-tabs">
         <button class="tab-btn active" data-tab="chaptersTab">Chapters</button>
         <button class="tab-btn" data-tab="bookmarksTab">Bookmarks</button>
+        <button class="tab-btn" data-tab="notesTab">Notes</button>
       </div>
       <div id="chaptersTab" class="tab-pane active">
         <div id="chaptersList" class="drawer-list"></div>
@@ -341,6 +337,76 @@
       <div id="bookmarksTab" class="tab-pane">
         <div id="bookmarksList" class="drawer-list"></div>
       </div>
+      <div id="notesTab" class="tab-pane">
+        <div style="display:flex;justify-content:flex-end;margin-bottom:8px;">
+          <button id="exportNotesBtn" class="btn-secondary-sm" type="button">⬇ Export Notes (.md)</button>
+        </div>
+        <div id="notesList" class="drawer-list"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- BOOK ACTIONS BOTTOM SHEET (Minimalist hub for per-book voice, cache, MP3 export & profiles) -->
+  <div id="bookActionsModal" class="modal-backdrop hidden">
+    <div class="modal-panel">
+      <div class="modal-header">
+        <h3>⋯ Book Options</h3>
+        <button class="close-modal" data-close="bookActionsModal">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-group">
+          <label for="bookVoiceEngineSelect">Per-Book Narrator Voice</label>
+          <select id="bookVoiceEngineSelect" class="dark-select full-width">
+            <option value="default">Use Global Default Voice</option>
+            <option value="edge">Microsoft Edge Neural (Free Cloud)</option>
+            <option value="kokoro">Kokoro-82M (Local Offline on Pi)</option>
+            <option value="gemini">Google Gemini 3.8 TTS</option>
+          </select>
+          <select id="bookVoiceSelect" class="dark-select full-width hidden" style="margin-top:6px;"></select>
+          <button id="saveBookVoiceBtn" class="btn-secondary" type="button" style="margin-top:6px;">🎙 Save Book Voice</button>
+        </div>
+
+        <hr class="divider" />
+
+        <div class="form-group">
+          <label>Audio Cache &amp; Offline Export</label>
+          <div id="cacheChapterStats" class="muted-sm" style="margin-bottom:6px;">0 / 0 ch. cached</div>
+          <div class="backup-row">
+            <button id="pregenChapterBtn" class="btn-secondary" type="button">⚡ Pre-Gen Chapter</button>
+            <button id="pregenBookBtn" class="btn-secondary" type="button">📚 Pre-Gen Entire Book</button>
+            <button id="exportAudiobookBtn" class="btn-secondary" type="button">⬇ Download .MP3</button>
+            <button id="clearBookAudioBtn" class="btn-ghost btn-danger-text" type="button">🗑 Clear Book Audio</button>
+          </div>
+        </div>
+
+        <hr class="divider" />
+
+        <div class="backup-row">
+          <button id="toggleFinishedBtn" class="btn-secondary" type="button">🏆 Mark as Finished</button>
+          <button id="addBookmarkBtn" class="btn-secondary" type="button">🔖 Quick Bookmark</button>
+          <button id="playerProfilesBtn" class="btn-secondary" type="button">👤 Assign Profiles</button>
+          <button id="deleteBookBtn" class="btn-ghost btn-danger-text" type="button">🗑 Remove Book</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- CAR / DRIVING MODE OVERLAY -->
+  <div id="carModeOverlay" class="car-overlay hidden">
+    <div class="car-header">
+      <div class="car-meta">
+        <div id="carBookTitle" class="car-title">Book Title</div>
+        <div id="carChapterTitle" class="car-sub">Chapter 1</div>
+      </div>
+      <button id="exitCarModeBtn" class="btn-ghost car-exit" type="button">✕ Exit</button>
+    </div>
+    <div class="car-controls">
+      <button id="carRewindBtn" class="car-skip-btn" type="button">↺<br><span>30s</span></button>
+      <button id="carPlayBtn" class="car-play-btn" type="button">▶</button>
+      <button id="carForwardBtn" class="car-skip-btn" type="button">↻<br><span>30s</span></button>
+    </div>
+    <div class="car-footer">
+      <button id="carBookmarkBtn" class="car-action-btn" type="button">🔖 Save Bookmark</button>
     </div>
   </div>
 
@@ -357,12 +423,13 @@
         <div class="form-group">
           <label for="engineSelect">Voice Engine</label>
           <select id="engineSelect" class="dark-select full-width">
-            <option value="edge">Microsoft Edge Neural TTS — Free Forever ($0, No API Key, 300+ Voices)</option>
+            <option value="edge">Microsoft Edge Neural TTS — Free Cloud ($0, No API Key, 318 Voices)</option>
+            <option value="kokoro">Kokoro-82M Local AI — Free Offline on Pi 5 ($0, 24 Voices, Zero Rate Limits)</option>
             <option value="gemini">Google Gemini 3.8 TTS — Studio AI Voices (Requires Gemini API Key)</option>
           </select>
         </div>
 
-        <!-- EDGE TTS SECTION (FREE FOREVER) -->
+        <!-- EDGE TTS SECTION (FREE CLOUD) -->
         <div id="edgeSettingsSection">
           <div class="form-group">
             <div class="label-row">
@@ -372,6 +439,17 @@
             <select id="edgeVoiceSelect" class="dark-select full-width"></select>
             <div class="form-hint">
               100% free, unlimited neural voices — no account or API key needed. Audio clips are cached locally on disk for instant replay.
+            </div>
+          </div>
+        </div>
+
+        <!-- KOKORO-82M LOCAL OFFLINE SECTION -->
+        <div id="kokoroSettingsSection" class="hidden">
+          <div class="form-group">
+            <label for="kokoroVoiceSelect">Kokoro-82M Offline Narrator Voice</label>
+            <select id="kokoroVoiceSelect" class="dark-select full-width"></select>
+            <div class="form-hint">
+              Runs 100% locally on your Raspberry Pi 5 CPU — $0 forever, zero internet required, zero dropped streams or rate limits.
             </div>
           </div>
         </div>
@@ -417,6 +495,19 @@
 
         <hr class="divider" />
 
+        <!-- Custom Pronunciation Dictionary -->
+        <div class="form-group">
+          <label>🗣 Custom Pronunciation Dictionary</label>
+          <div class="input-row">
+            <input type="text" id="pronFindInput" placeholder="Word (e.g. Nicaea)" />
+            <input type="text" id="pronReplaceInput" placeholder="Spoken as (e.g. Nye-see-uh)" />
+            <button id="addPronBtn" class="btn-secondary" type="button">＋</button>
+          </div>
+          <div id="pronList" class="pron-list"></div>
+        </div>
+
+        <hr class="divider" />
+
         <!-- Direct Cloud Sync (Google Drive) & Local / iCloud Folder -->
         <div class="form-group">
           <label for="googleDriveUrlInput">☁️ Direct Google Drive Folder Sync</label>
@@ -442,12 +533,22 @@
           <span>Auto-sync Cloud &amp; Library folders every 10 minutes</span>
         </label>
 
+        <label class="checkbox-row">
+          <input type="checkbox" id="autoPregenImportToggle" />
+          <span>Auto-generate full audiobook audio when new books are added (Audible-ready)</span>
+        </label>
+
         <div class="cache-panel">
           <div>
             <div class="cache-title">Local Audio Cache</div>
             <div id="globalCacheStats" class="muted-sm">0 clips • 0.00 MB</div>
+            <div id="libraryQueueStatus" class="muted-sm hidden" style="color:#6ee7b7;margin-top:3px;"></div>
           </div>
-          <button id="clearAllCacheBtn" class="btn-ghost btn-danger-text" type="button">Clear Cache</button>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <button id="pregenAllLibraryBtn" class="btn-secondary-sm btn-accent-sm" type="button">⚡ Pre-Gen All Books</button>
+            <button id="stopLibraryPregenBtn" class="btn-ghost btn-danger-text hidden" type="button">Stop</button>
+            <button id="clearAllCacheBtn" class="btn-ghost btn-danger-text" type="button">Clear</button>
+          </div>
         </div>
 
         <hr class="divider" />

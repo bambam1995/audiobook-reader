@@ -3,6 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
+const { spawn } = require('child_process');
 const multer = require('multer');
 
 const { parseBookFile, syncCalibreDirectory } = require('./lib/bookParser');
@@ -23,6 +24,11 @@ const {
   getOrGenerateEdgeAudio,
   listAllEdgeVoices
 } = require('./lib/edgeTts');
+const {
+  KOKORO_VOICES,
+  isKokoroChunkCached,
+  getOrGenerateKokoroAudio
+} = require('./lib/kokoroTts');
 
 // --- Process Crash Guards ---
 process.on('uncaughtException', (err) => console.error('⚠️ [uncaughtException]:', err));
@@ -77,8 +83,9 @@ function getInitialSeedState() {
     appName: 'AudioRead',
     version: 3,
     settings: {
-      engine: 'edge', // 'edge' (Free Forever $0) or 'gemini' (Google Gemini 3.8 TTS)
+      engine: 'edge', // 'edge' (Free Cloud), 'kokoro' (Local Offline AI), or 'gemini' (Google Gemini 3.8 TTS)
       edgeVoice: 'en-US-AndrewMultilingualNeural',
+      kokoroVoice: 'am_michael',
       apiKey: process.env.GEMINI_API_KEY || '',
       model: 'gemini-3.8-flash-tts',
       voice: 'Charon',
@@ -87,7 +94,9 @@ function getInitialSeedState() {
       autoScroll: true,
       calibreDir: DEFAULT_CALIBRE_DIR,
       googleDriveUrl: '',
-      cloudAutoSync: false
+      cloudAutoSync: false,
+      autoPregenOnImport: true,
+      pronunciations: [] // [{ find: 'Nicaea', replace: 'Nye-see-uh' }]
     },
     profiles: [getDefaultProfile()],
     profileState: {
@@ -188,38 +197,71 @@ function getBookContent(bookId) {
   return JSON.parse(fs.readFileSync(filePath, 'utf8'));
 }
 
-function checkChunkCached(bookId, text, opts) {
-  const engine = opts.engine || db.settings.engine || 'edge';
-  if (engine === 'edge') {
-    return isEdgeChunkCached(AUDIO_CACHE_DIR, bookId, {
-      text,
-      voice: opts.edgeVoice || opts.voice || db.settings.edgeVoice
-    });
+function applyPronunciations(rawText) {
+  let out = String(rawText || '');
+  const list = Array.isArray(db.settings?.pronunciations) ? db.settings.pronunciations : [];
+  for (const rule of list) {
+    if (!rule?.find || !rule?.replace) continue;
+    try {
+      const escaped = String(rule.find).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const re = new RegExp(`\\b${escaped}\\b`, 'gi');
+      out = out.replace(re, String(rule.replace));
+    } catch { /* ignore bad regex */ }
   }
-  return isChunkCached(AUDIO_CACHE_DIR, bookId, {
-    text,
-    voice: opts.voice || db.settings.voice,
-    model: opts.model || db.settings.model,
-    style: opts.style !== undefined ? opts.style : db.settings.style
-  });
+  return out;
 }
 
-async function generateAudioForEngine({ bookId, text, engine, voice, edgeVoice, model, style, apiKey }) {
-  const activeEngine = engine || db.settings.engine || 'edge';
-  if (activeEngine === 'edge') {
+function getEffectiveVoiceForBook(bookId, overrides = {}) {
+  const book = db.books.find(b => b.id === bookId);
+  const bv = book?.voiceOverride || null;
+  const engine = overrides.engine || bv?.engine || db.settings.engine || 'edge';
+  const edgeVoice = overrides.edgeVoice || (bv?.engine === 'edge' ? bv.voice : null) || db.settings.edgeVoice || 'en-US-AndrewMultilingualNeural';
+  const kokoroVoice = overrides.kokoroVoice || (bv?.engine === 'kokoro' ? bv.voice : null) || db.settings.kokoroVoice || 'am_michael';
+  const voice = overrides.voice || (bv?.engine === 'gemini' ? bv.voice : null) || db.settings.voice || 'Charon';
+  const model = overrides.model || db.settings.model || 'gemini-3.8-flash-tts';
+  const style = overrides.style !== undefined ? overrides.style : (db.settings.style || STYLE_PRESETS[0].style);
+  return { engine, edgeVoice, kokoroVoice, voice, model, style };
+}
+
+function checkChunkCached(bookId, text, opts = {}) {
+  const v = getEffectiveVoiceForBook(bookId, opts);
+  const spokenText = applyPronunciations(text);
+  if (v.engine === 'edge') {
+    return isEdgeChunkCached(AUDIO_CACHE_DIR, bookId, { text: spokenText, voice: v.edgeVoice });
+  }
+  if (v.engine === 'kokoro') {
+    return isKokoroChunkCached(AUDIO_CACHE_DIR, bookId, { text: spokenText, voice: v.kokoroVoice });
+  }
+  return isChunkCached(AUDIO_CACHE_DIR, bookId, { text: spokenText, voice: v.voice, model: v.model, style: v.style });
+}
+
+async function generateAudioForEngine({ bookId, text, engine, voice, edgeVoice, kokoroVoice, model, style, apiKey, priority = 'low' }) {
+  const v = getEffectiveVoiceForBook(bookId, { engine, voice, edgeVoice, kokoroVoice, model, style });
+  const spokenText = applyPronunciations(text);
+  if (v.engine === 'edge') {
     return getOrGenerateEdgeAudio({
-      text,
-      voice: edgeVoice || voice || db.settings.edgeVoice || 'en-US-AndrewMultilingualNeural',
+      text: spokenText,
+      voice: v.edgeVoice,
       bookId,
-      cacheDir: AUDIO_CACHE_DIR
+      cacheDir: AUDIO_CACHE_DIR,
+      priority
+    });
+  }
+  if (v.engine === 'kokoro') {
+    return getOrGenerateKokoroAudio({
+      text: spokenText,
+      voice: v.kokoroVoice,
+      bookId,
+      cacheDir: AUDIO_CACHE_DIR,
+      priority
     });
   }
   const res = await getOrGenerateAudio({
     apiKey: apiKey !== undefined ? apiKey : getEffectiveApiKey(),
-    text,
-    voice: voice || db.settings.voice || 'Charon',
-    model: model || db.settings.model || 'gemini-3.8-flash-tts',
-    style: style !== undefined ? style : (db.settings.style || STYLE_PRESETS[0].style),
+    text: spokenText,
+    voice: v.voice,
+    model: v.model,
+    style: v.style,
     bookId,
     cacheDir: AUDIO_CACHE_DIR
   });
@@ -266,6 +308,201 @@ const upload = multer({
 
 const pregenJobs = new Map();
 
+// --- Background Auto-Generate Audio Queue (Audible-Ready Books) ---
+const audioQueueState = {
+  running: false,
+  cancelRequested: false,
+  queue: [], // array of bookIds
+  activeBookId: null,
+  activeBookTitle: '',
+  completed: 0,
+  total: 0
+};
+
+function persistPendingAudioQueue() {
+  const ids = [];
+  if (audioQueueState.activeBookId && !audioQueueState.cancelRequested) {
+    ids.push(audioQueueState.activeBookId);
+  }
+  for (const bid of audioQueueState.queue) {
+    if (bid && !ids.includes(bid)) ids.push(bid);
+  }
+  for (const job of pregenJobs.values()) {
+    if (job.scope === 'book' && job.status === 'running' && !job.cancelled && !ids.includes(job.bookId)) {
+      ids.push(job.bookId);
+    }
+  }
+  db.pendingAudioQueue = ids;
+  saveDb();
+}
+
+function getAudioQueueStatus() {
+  if (audioQueueState.running) {
+    return {
+      running: true,
+      activeBookId: audioQueueState.activeBookId,
+      activeBookTitle: audioQueueState.activeBookTitle,
+      completed: audioQueueState.completed,
+      total: audioQueueState.total,
+      percent: audioQueueState.total > 0 ? Math.min(100, Math.round((audioQueueState.completed / audioQueueState.total) * 100)) : 0,
+      queuedCount: audioQueueState.queue.length
+    };
+  }
+  for (const job of pregenJobs.values()) {
+    if (job.scope === 'book' && job.status === 'running' && !job.cancelled) {
+      const book = db.books.find(b => b.id === job.bookId);
+      return {
+        running: true,
+        activeBookId: job.bookId,
+        activeBookTitle: book?.title || '',
+        completed: job.completed,
+        total: job.total,
+        percent: job.total > 0 ? Math.min(100, Math.round((job.completed / job.total) * 100)) : 0,
+        queuedCount: 0
+      };
+    }
+  }
+  return {
+    running: false,
+    activeBookId: null,
+    activeBookTitle: '',
+    completed: 0,
+    total: 0,
+    percent: 0,
+    queuedCount: 0
+  };
+}
+
+function enqueueBooksForAudio(bookIds, force = false) {
+  if (!force && (!db.settings.autoPregenOnImport || (db.settings.engine || 'edge') !== 'edge')) {
+    return 0;
+  }
+  let added = 0;
+  for (const bid of bookIds) {
+    if (!bid) continue;
+    if (bid === audioQueueState.activeBookId || audioQueueState.queue.includes(bid)) continue;
+    audioQueueState.queue.push(bid);
+    added++;
+  }
+  if (added > 0) {
+    persistPendingAudioQueue();
+    if (!audioQueueState.running) {
+      processAudioQueue();
+    }
+  }
+  return added;
+}
+
+async function processAudioQueue() {
+  if (audioQueueState.running) return;
+  audioQueueState.running = true;
+  audioQueueState.cancelRequested = false;
+
+  try {
+    while (audioQueueState.queue.length > 0 && !audioQueueState.cancelRequested) {
+      const bookId = audioQueueState.queue.shift();
+      const book = db.books.find(b => b.id === bookId);
+      const content = getBookContent(bookId);
+      if (!book || !content || !Array.isArray(content.chapters)) {
+        persistPendingAudioQueue();
+        continue;
+      }
+
+      const engine = db.settings.engine || 'edge';
+      if (engine === 'gemini' && !getEffectiveApiKey()) break;
+
+      const allTasks = [];
+      content.chapters.forEach((ch, chIdx) => {
+        (ch.chunks || []).forEach((rawCh) => {
+          const text = typeof rawCh === 'string' ? rawCh : rawCh?.text;
+          if (text && text.trim()) allTasks.push({ chIdx, text });
+        });
+      });
+
+      const voiceOpts = {
+        engine,
+        edgeVoice: db.settings.edgeVoice,
+        kokoroVoice: db.settings.kokoroVoice,
+        voice: db.settings.voice,
+        model: db.settings.model,
+        style: db.settings.style
+      };
+      const pendingTasks = [];
+      let alreadyCached = 0;
+      for (const item of allTasks) {
+        if (checkChunkCached(bookId, item.text, voiceOpts)) {
+          alreadyCached++;
+        } else {
+          pendingTasks.push(item);
+        }
+      }
+
+      audioQueueState.activeBookId = bookId;
+      audioQueueState.activeBookTitle = book.title;
+      audioQueueState.completed = alreadyCached;
+      audioQueueState.total = allTasks.length;
+      persistPendingAudioQueue();
+
+      if (pendingTasks.length === 0) {
+        console.log(`✅ "${book.title}" is already 100% cached (${alreadyCached}/${allTasks.length})!`);
+        audioQueueState.activeBookId = null;
+        persistPendingAudioQueue();
+        continue;
+      }
+
+      console.log(`🎧 Generating audio for "${book.title}" (${alreadyCached}/${allTasks.length} cached, ${pendingTasks.length} remaining)...`);
+      let cursor = 0;
+      const failedItems = [];
+      const concurrency = engine === 'edge' ? 3 : 1;
+
+      const worker = async () => {
+        while (cursor < pendingTasks.length && !audioQueueState.cancelRequested) {
+          const item = pendingTasks[cursor++];
+          try {
+            await generateAudioForEngine({
+              bookId,
+              text: item.text,
+              ...voiceOpts
+            });
+          } catch {
+            failedItems.push(item);
+          }
+          audioQueueState.completed++;
+        }
+      };
+
+      await Promise.all(Array.from({ length: concurrency }, () => worker()));
+
+      if (!audioQueueState.cancelRequested && failedItems.length > 0) {
+        await new Promise(r => setTimeout(r, 2000));
+        for (const item of failedItems) {
+          if (audioQueueState.cancelRequested) break;
+          try {
+            await generateAudioForEngine({
+              bookId,
+              text: item.text,
+              ...voiceOpts
+            });
+          } catch { /* ignore */ }
+        }
+      }
+
+      if (!audioQueueState.cancelRequested) {
+        console.log(`✅ Finished pre-generating "${book.title}"!`);
+      }
+      audioQueueState.activeBookId = null;
+      persistPendingAudioQueue();
+    }
+  } finally {
+    audioQueueState.running = false;
+    audioQueueState.activeBookId = null;
+    audioQueueState.activeBookTitle = '';
+    audioQueueState.completed = 0;
+    audioQueueState.total = 0;
+    persistPendingAudioQueue();
+  }
+}
+
 // --- API Routes ---
 
 app.get('/api/network', (req, res) => {
@@ -291,7 +528,9 @@ app.get('/api/state', (req, res) => {
     books: db.books,
     progress: pState.progress || {},
     bookmarks: pState.bookmarks || {},
+    notes: pState.notes || {},
     lastBookId: pState.lastBookId || null,
+    audioQueue: getAudioQueueStatus(),
     settings: {
       ...db.settings,
       apiKey: undefined,
@@ -300,6 +539,7 @@ app.get('/api/state', (req, res) => {
       envKeyActive: Boolean(process.env.GEMINI_API_KEY && !db.settings.apiKey)
     },
     edgeVoices: CURATED_EDGE_VOICES,
+    kokoroVoices: KOKORO_VOICES,
     voices: PREBUILT_VOICES,
     models: TTS_MODELS,
     stylePresets: STYLE_PRESETS,
@@ -378,11 +618,14 @@ app.post('/api/books/:bookId/profiles', (req, res) => {
 
 app.post('/api/settings', (req, res) => {
   const body = req.body || {};
-  if (body.engine === 'edge' || body.engine === 'gemini') {
+  if (body.engine === 'edge' || body.engine === 'kokoro' || body.engine === 'gemini') {
     db.settings.engine = body.engine;
   }
   if (typeof body.edgeVoice === 'string' && body.edgeVoice.trim()) {
     db.settings.edgeVoice = body.edgeVoice.trim();
+  }
+  if (typeof body.kokoroVoice === 'string' && body.kokoroVoice.trim()) {
+    db.settings.kokoroVoice = body.kokoroVoice.trim();
   }
   if (typeof body.apiKey === 'string') {
     db.settings.apiKey = body.apiKey.trim();
@@ -410,6 +653,15 @@ app.post('/api/settings', (req, res) => {
   }
   if (typeof body.cloudAutoSync === 'boolean') {
     db.settings.cloudAutoSync = body.cloudAutoSync;
+  }
+  if (typeof body.autoPregenOnImport === 'boolean') {
+    db.settings.autoPregenOnImport = body.autoPregenOnImport;
+  }
+  if (Array.isArray(body.pronunciations)) {
+    db.settings.pronunciations = body.pronunciations
+      .filter(r => r && typeof r.find === 'string' && typeof r.replace === 'string' && r.find.trim() && r.replace.trim())
+      .map(r => ({ find: r.find.trim().slice(0, 60), replace: r.replace.trim().slice(0, 80) }))
+      .slice(0, 200);
   }
   saveDb();
 
@@ -458,10 +710,12 @@ app.post('/api/tts/test', async (req, res) => {
       text,
       engine,
       edgeVoice: req.body?.edgeVoice || db.settings.edgeVoice,
+      kokoroVoice: req.body?.kokoroVoice || db.settings.kokoroVoice,
       voice: req.body?.voice || db.settings.voice,
       model: req.body?.model || db.settings.model,
       style: req.body?.style ?? db.settings.style,
-      apiKey: req.body?.apiKey ? req.body.apiKey.trim() : getEffectiveApiKey()
+      apiKey: req.body?.apiKey ? req.body.apiKey.trim() : getEffectiveApiKey(),
+      priority: 'high'
     });
 
     res.setHeader('Content-Type', result.contentType || 'audio/mpeg');
@@ -557,9 +811,11 @@ app.get('/api/books/:bookId/chapters/:chapterIndex/chunks/:chunkIndex/audio', as
       text: chunkText,
       engine: req.query.engine || db.settings.engine,
       edgeVoice: req.query.edgeVoice || db.settings.edgeVoice,
+      kokoroVoice: req.query.kokoroVoice || db.settings.kokoroVoice,
       voice: req.query.voice || db.settings.voice,
       model: req.query.model || db.settings.model,
-      style: req.query.style !== undefined ? req.query.style : db.settings.style
+      style: req.query.style !== undefined ? req.query.style : db.settings.style,
+      priority: 'high'
     });
 
     const stat = fs.statSync(result.filePath);
@@ -624,64 +880,66 @@ app.post('/api/books/:bookId/pregenerate', (req, res) => {
     });
   });
 
+  const edgeVoice = req.body?.edgeVoice || db.settings.edgeVoice;
+  const kokoroVoice = req.body?.kokoroVoice || db.settings.kokoroVoice;
+  const voice = req.body?.voice || db.settings.voice;
+  const model = req.body?.model || db.settings.model;
+  const style = req.body?.style !== undefined ? req.body.style : db.settings.style;
+  const voiceOpts = { engine, edgeVoice, kokoroVoice, voice, model, style };
+
+  const pendingTasks = [];
+  let alreadyCached = 0;
+  for (const item of tasks) {
+    if (checkChunkCached(bookId, item.text, voiceOpts)) {
+      alreadyCached++;
+    } else {
+      pendingTasks.push(item);
+    }
+  }
+
   const jobId = `bookjob-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
   const job = {
     id: jobId,
     scope: 'book',
     bookId,
     chapterCount: content.chapters.length,
-    currentChapter: 1,
-    currentChapterTitle: content.chapters[0]?.title || '',
+    currentChapter: (pendingTasks[0]?.chIdx ?? (content.chapters.length - 1)) + 1,
+    currentChapterTitle: pendingTasks[0]?.chapterTitle || content.chapters[0]?.title || '',
     total: tasks.length,
-    completed: 0,
-    cachedHits: 0,
+    completed: alreadyCached,
+    cachedHits: alreadyCached,
     failedCount: 0,
-    status: 'running',
+    status: pendingTasks.length === 0 ? 'done' : 'running',
     error: null,
     cancelled: false
   };
   pregenJobs.set(jobId, job);
+  if (job.status === 'running') persistPendingAudioQueue();
 
-  const edgeVoice = req.body?.edgeVoice || db.settings.edgeVoice;
-  const voice = req.body?.voice || db.settings.voice;
-  const model = req.body?.model || db.settings.model;
-  const style = req.body?.style !== undefined ? req.body.style : db.settings.style;
   const concurrency = engine === 'edge' ? 3 : 1;
 
-  (async () => {
+  if (pendingTasks.length > 0) (async () => {
     let cursor = 0;
+    const failedItems = [];
+
     const worker = async () => {
-      while (cursor < tasks.length) {
+      while (cursor < pendingTasks.length) {
         if (job.cancelled) return;
         const idx = cursor++;
-        const item = tasks[idx];
+        const item = pendingTasks[idx];
         job.currentChapter = item.chIdx + 1;
         job.currentChapterTitle = item.chapterTitle || `Chapter ${item.chIdx + 1}`;
 
-        let attempt = 0;
-        let ok = false;
-        while (attempt < 2 && !ok && !job.cancelled) {
-          attempt++;
-          try {
-            const r = await generateAudioForEngine({
-              bookId,
-              text: item.text,
-              engine,
-              edgeVoice,
-              voice,
-              model,
-              style
-            });
-            if (r.cached) job.cachedHits++;
-            ok = true;
-          } catch (err) {
-            if (attempt >= 2) {
-              job.failedCount++;
-              console.warn(`Pre-gen warning (${bookId} ch${item.chIdx}#${item.ckIdx}):`, err.message);
-            } else {
-              await new Promise(r => setTimeout(r, 800));
-            }
-          }
+        try {
+          const r = await generateAudioForEngine({
+            bookId,
+            text: item.text,
+            ...voiceOpts
+          });
+          if (r.cached) job.cachedHits++;
+        } catch (err) {
+          failedItems.push(item);
+          console.warn(`Pre-gen pass 1 miss (${bookId} ch${item.chIdx}#${item.ckIdx}):`, err.message);
         }
         job.completed++;
       }
@@ -689,14 +947,38 @@ app.post('/api/books/:bookId/pregenerate', (req, res) => {
 
     try {
       await Promise.all(Array.from({ length: concurrency }, () => worker()));
+
+      // Automatic second-pass cleanup sweep for any missed passages (1 at a time)
+      if (!job.cancelled && failedItems.length > 0) {
+        await new Promise(r => setTimeout(r, 2000));
+        let stillFailed = 0;
+        for (const item of failedItems) {
+          if (job.cancelled) break;
+          job.currentChapter = item.chIdx + 1;
+          try {
+            await generateAudioForEngine({
+              bookId,
+              text: item.text,
+              ...voiceOpts
+            });
+          } catch (err) {
+            stillFailed++;
+            console.warn(`Pre-gen cleanup miss (${bookId} ch${item.chIdx}#${item.ckIdx}):`, err.message);
+          }
+        }
+        job.failedCount = stillFailed;
+      }
+
       job.status = job.cancelled ? 'cancelled' : 'done';
     } catch (err) {
       job.status = 'error';
       job.error = err.message;
+    } finally {
+      persistPendingAudioQueue();
     }
   })();
 
-  res.json({ jobId, total: job.total });
+  res.json({ jobId, total: job.total, alreadyCached });
 });
 
 app.get('/api/books/:bookId/pregenerate/active', (req, res) => {
@@ -705,6 +987,22 @@ app.get('/api/books/:bookId/pregenerate/active', (req, res) => {
     if (job.bookId === bookId && job.status === 'running') {
       return res.json({ active: true, job });
     }
+  }
+  if (audioQueueState.running && audioQueueState.activeBookId === bookId) {
+    const book = db.books.find(b => b.id === bookId);
+    return res.json({
+      active: true,
+      job: {
+        id: 'audio-queue',
+        scope: 'book',
+        bookId,
+        chapterCount: book?.chapterCount || 1,
+        currentChapter: 1,
+        total: audioQueueState.total,
+        completed: audioQueueState.completed,
+        status: 'running'
+      }
+    });
   }
   res.json({ active: false, job: null });
 });
@@ -771,14 +1069,36 @@ app.post('/api/books/:bookId/chapters/:chapterIndex/pregenerate', (req, res) => 
 });
 
 app.get('/api/pregenerate/:jobId', (req, res) => {
+  if (req.params.jobId === 'audio-queue') {
+    const book = db.books.find(b => b.id === audioQueueState.activeBookId);
+    return res.json({
+      id: 'audio-queue',
+      scope: 'book',
+      bookId: audioQueueState.activeBookId,
+      chapterCount: book?.chapterCount || 1,
+      currentChapter: 1,
+      total: audioQueueState.total,
+      completed: audioQueueState.completed,
+      status: audioQueueState.running ? 'running' : (audioQueueState.cancelRequested ? 'cancelled' : 'done')
+    });
+  }
   const job = pregenJobs.get(req.params.jobId);
   if (!job) return res.status(404).json({ error: 'Job not found' });
   res.json(job);
 });
 
 app.post('/api/pregenerate/:jobId/cancel', (req, res) => {
+  if (req.params.jobId === 'audio-queue') {
+    audioQueueState.cancelRequested = true;
+    audioQueueState.queue = [];
+    persistPendingAudioQueue();
+    return res.json({ ok: true });
+  }
   const job = pregenJobs.get(req.params.jobId);
-  if (job) job.cancelled = true;
+  if (job) {
+    job.cancelled = true;
+    persistPendingAudioQueue();
+  }
   res.json({ ok: true });
 });
 
@@ -801,16 +1121,65 @@ app.post('/api/books/:bookId/progress', (req, res) => {
   const overallChunk = chunksBefore + chunkIndex;
   const percent = book.totalChunks > 0 ? Math.min(100, Math.round((overallChunk / book.totalChunks) * 100)) : 0;
 
+  const prev = pState.progress[bookId] || {};
+  const isFinished = req.body?.finished !== undefined
+    ? Boolean(req.body.finished)
+    : Boolean(prev.finished);
+
   pState.progress[bookId] = {
     chapterIndex,
     chunkIndex,
     timeOffset,
-    percent,
+    percent: isFinished ? 100 : percent,
+    finished: isFinished,
+    ...(isFinished ? { finishedAt: prev.finishedAt || new Date().toISOString() } : {}),
     lastPlayedAt: new Date().toISOString()
   };
   pState.lastBookId = bookId;
   saveDb();
 
+  res.json({ ok: true, progress: pState.progress[bookId] });
+});
+
+app.post('/api/books/:bookId/finished', (req, res) => {
+  const { bookId } = req.params;
+  const book = db.books.find(b => b.id === bookId);
+  if (!book) return res.status(404).json({ error: 'Book not found' });
+
+  const { finished = true, profileId } = req.body || {};
+  const stateKey = (profileId && profileId !== 'all' && db.profiles.some(p => p.id === profileId))
+    ? profileId
+    : (db.profiles[0]?.id || 'main');
+  const pState = ensureProfileState(db, stateKey);
+  const prev = pState.progress[bookId] || { chapterIndex: 0, chunkIndex: 0, timeOffset: 0, percent: 0 };
+
+  if (finished) {
+    pState.progress[bookId] = {
+      ...prev,
+      percent: 100,
+      finished: true,
+      finishedAt: new Date().toISOString(),
+      lastPlayedAt: prev.lastPlayedAt || new Date().toISOString()
+    };
+  } else {
+    let chunksBefore = 0;
+    const chIdx = prev.chapterIndex || 0;
+    const ckIdx = prev.chunkIndex || 0;
+    for (let i = 0; i < chIdx && i < book.chaptersMeta.length; i++) {
+      chunksBefore += book.chaptersMeta[i].chunkCount || 0;
+    }
+    const rawPct = book.totalChunks > 0 ? Math.min(99, Math.round(((chunksBefore + ckIdx) / book.totalChunks) * 100)) : 0;
+    pState.progress[bookId] = {
+      chapterIndex: chIdx,
+      chunkIndex: ckIdx,
+      timeOffset: prev.timeOffset || 0,
+      percent: rawPct,
+      finished: false,
+      lastPlayedAt: prev.lastPlayedAt || new Date().toISOString()
+    };
+  }
+
+  saveDb();
   res.json({ ok: true, progress: pState.progress[bookId] });
 });
 
@@ -901,8 +1270,9 @@ app.post('/api/books/upload', upload.single('ebook'), async (req, res) => {
 
     db.books.unshift(bookMeta);
     saveDb();
+    enqueueBooksForAudio([bookMeta.id]);
 
-    res.json({ ok: true, book: bookMeta });
+    res.json({ ok: true, book: bookMeta, autoQueued: Boolean(db.settings.autoPregenOnImport && (db.settings.engine || 'edge') === 'edge') });
   } catch (err) {
     res.status(400).json({ error: err.message });
   } finally {
@@ -1003,6 +1373,7 @@ app.post('/api/cloud/sync-gdrive', async (req, res) => {
       db.books.push(...result.books);
       db.books.sort((a, b) => a.title.localeCompare(b.title));
       saveDb();
+      enqueueBooksForAudio(result.books.map(b => b.id));
     }
 
     res.json({
@@ -1104,6 +1475,182 @@ app.post('/api/books/deduplicate', (req, res) => {
   res.json({ ok: true, removed: removedIds.length, totalBooks: db.books.length });
 });
 
+// Per-Book Narrator Voice Override
+app.post('/api/books/:bookId/voice', (req, res) => {
+  const book = db.books.find(b => b.id === req.params.bookId);
+  if (!book) return res.status(404).json({ error: 'Book not found' });
+  const { engine, voice } = req.body || {};
+  if (!engine || engine === 'default') {
+    delete book.voiceOverride;
+  } else if (['edge', 'kokoro', 'gemini'].includes(engine) && voice) {
+    book.voiceOverride = { engine, voice: String(voice).trim() };
+  }
+  saveDb();
+  res.json({ ok: true, voiceOverride: book.voiceOverride || null });
+});
+
+// Highlights & Study Notes (per-profile!)
+app.post('/api/books/:bookId/notes', (req, res) => {
+  const { bookId } = req.params;
+  const { chapterIndex = 0, chunkIndex = 0, chapterTitle = '', page = 1, snippet = '', note = '', profileId } = req.body || {};
+  const stateKey = (profileId && profileId !== 'all' && db.profiles.some(p => p.id === profileId))
+    ? profileId
+    : (db.profiles[0]?.id || 'main');
+  const pState = ensureProfileState(db, stateKey);
+  if (!pState.notes) pState.notes = {};
+  if (!pState.notes[bookId]) pState.notes[bookId] = [];
+
+  const entry = {
+    id: `note-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+    chapterIndex,
+    chunkIndex,
+    chapterTitle,
+    page,
+    snippet: String(snippet).slice(0, 350),
+    note: String(note).slice(0, 1000),
+    createdAt: new Date().toISOString()
+  };
+  pState.notes[bookId].unshift(entry);
+  saveDb();
+  res.json({ ok: true, entry, notes: pState.notes[bookId] });
+});
+
+app.delete('/api/books/:bookId/notes/:noteId', (req, res) => {
+  const { bookId, noteId } = req.params;
+  const profileId = req.query.profileId;
+  const stateKey = (profileId && profileId !== 'all' && db.profiles.some(p => p.id === profileId))
+    ? profileId
+    : (db.profiles[0]?.id || 'main');
+  const pState = ensureProfileState(db, stateKey);
+  if (pState.notes?.[bookId]) {
+    pState.notes[bookId] = pState.notes[bookId].filter(n => n.id !== noteId);
+    saveDb();
+  }
+  res.json({ ok: true, notes: pState.notes?.[bookId] || [] });
+});
+
+app.get('/api/books/:bookId/notes/export', (req, res) => {
+  const { bookId } = req.params;
+  const book = db.books.find(b => b.id === bookId);
+  if (!book) return res.status(404).send('Book not found');
+  const profileId = req.query.profileId;
+  const stateKey = (profileId && profileId !== 'all' && db.profiles.some(p => p.id === profileId))
+    ? profileId
+    : (db.profiles[0]?.id || 'main');
+  const pState = ensureProfileState(db, stateKey);
+  const notes = (pState.notes?.[bookId] || []).slice().reverse();
+
+  const lines = [
+    `# ${book.title}`,
+    `**Author:** ${book.author}`,
+    `**Exported:** ${new Date().toISOString().slice(0, 10)}`,
+    '',
+    '---',
+    ''
+  ];
+  if (notes.length === 0) {
+    lines.push('_No highlights or notes saved yet._');
+  } else {
+    for (const n of notes) {
+      lines.push(`### ${n.chapterTitle} (Page ${n.page || 1})`);
+      lines.push(`> ${n.snippet}`);
+      if (n.note) lines.push(`\n**Note:** ${n.note}`);
+      lines.push('');
+    }
+  }
+  const safeName = book.title.replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 50);
+  res.setHeader('Content-Type', 'text/markdown; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="${safeName}_Notes.md"`);
+  res.send(lines.join('\n'));
+});
+
+// Export Cached Book as a Single Downloadable MP3 Audiobook (via ffmpeg)
+app.get('/api/books/:bookId/export-audiobook', (req, res) => {
+  const { bookId } = req.params;
+  const book = db.books.find(b => b.id === bookId);
+  const content = getBookContent(bookId);
+  if (!book || !content) return res.status(404).json({ error: 'Book not found' });
+
+  const v = getEffectiveVoiceForBook(bookId);
+  const safeBookId = String(bookId).replace(/[^a-zA-Z0-9_-]/g, '_');
+  const bookCacheDir = path.join(AUDIO_CACHE_DIR, safeBookId);
+  const files = [];
+
+  for (const ch of content.chapters || []) {
+    for (const rawCh of ch.chunks || []) {
+      const text = typeof rawCh === 'string' ? rawCh : rawCh?.text;
+      if (!text) continue;
+      const spoken = applyPronunciations(text);
+      let hash;
+      if (v.engine === 'edge') {
+        hash = crypto.createHash('sha256').update(`edge||${v.edgeVoice}||${spoken}`).digest('hex').slice(0, 24);
+      } else if (v.engine === 'kokoro') {
+        hash = crypto.createHash('sha256').update(`kokoro||${v.kokoroVoice}||${spoken}`).digest('hex').slice(0, 24);
+      } else {
+        hash = crypto.createHash('sha256').update(`${v.model}||${v.voice}||${v.style}||${spoken}`).digest('hex').slice(0, 24);
+      }
+      const mp3 = path.join(bookCacheDir, `${hash}.mp3`);
+      const wav = path.join(bookCacheDir, `${hash}.wav`);
+      if (fs.existsSync(mp3)) files.push(mp3);
+      else if (fs.existsSync(wav)) files.push(wav);
+    }
+  }
+
+  if (files.length === 0) {
+    return res.status(400).json({ error: 'No cached audio found for this book yet. Run "Pre-generate Entire Book" first.' });
+  }
+
+  const listPath = path.join(UPLOADS_DIR, `concat-${Date.now()}-${crypto.randomBytes(3).toString('hex')}.txt`);
+  const listContent = files.map(f => `file '${f.replace(/'/g, "'\\''")}'`).join('\n');
+  fs.writeFileSync(listPath, listContent, 'utf8');
+
+  const safeTitle = book.title.replace(/[^a-zA-Z0-9 _-]+/g, '').trim().slice(0, 60) || 'Audiobook';
+  res.setHeader('Content-Type', 'audio/mpeg');
+  res.setHeader('Content-Disposition', `attachment; filename="${safeTitle}.mp3"`);
+
+  const ff = spawn('ffmpeg', [
+    '-loglevel', 'error',
+    '-f', 'concat', '-safe', '0', '-i', listPath,
+    '-c:a', 'libmp3lame', '-b:a', '96k', '-f', 'mp3', 'pipe:1'
+  ]);
+
+  ff.stdout.pipe(res);
+  ff.on('error', () => {
+    if (!res.headersSent) res.status(500).json({ error: 'ffmpeg is not available on this server.' });
+  });
+  ff.on('close', () => {
+    try { fs.unlinkSync(listPath); } catch { /* ignore */ }
+  });
+});
+
+// Library-wide background pre-generation controls
+app.post('/api/library/pregenerate', (req, res) => {
+  const engine = db.settings.engine || 'edge';
+  if (engine === 'gemini' && !getEffectiveApiKey()) {
+    return res.status(400).json({ error: 'Add a Gemini API key or switch to Free Edge Neural TTS first.' });
+  }
+  const cacheStats = getCacheStats(AUDIO_CACHE_DIR);
+  const needsAudio = db.books
+    .filter(b => (cacheStats.byBook[b.id] || 0) < (b.totalChunks || 1))
+    .map(b => b.id);
+  const queued = enqueueBooksForAudio(needsAudio, true);
+  res.json({ ok: true, queued, status: getAudioQueueStatus() });
+});
+
+app.post('/api/library/pregenerate/stop', (req, res) => {
+  audioQueueState.cancelRequested = true;
+  audioQueueState.queue = [];
+  for (const job of pregenJobs.values()) {
+    if (job.status === 'running') job.cancelled = true;
+  }
+  persistPendingAudioQueue();
+  res.json({ ok: true, status: getAudioQueueStatus() });
+});
+
+app.get('/api/library/pregenerate/status', (req, res) => {
+  res.json(getAudioQueueStatus());
+});
+
 // Audio Cache Management
 app.post('/api/cache/clear', (req, res) => {
   const bookId = req.body?.bookId || null;
@@ -1188,6 +1735,11 @@ async function startServer(options = {}) {
       console.log(`   Active Engine:       ${db.settings.engine} (${db.settings.engine === 'edge' ? db.settings.edgeVoice : db.settings.voice})`);
       console.log(`   Library Loaded:      ${db.books.length} books`);
       console.log('============================================================\n');
+      if (Array.isArray(db.pendingAudioQueue) && db.pendingAudioQueue.length > 0) {
+        const resumeIds = [...db.pendingAudioQueue];
+        console.log(`🔄 Auto-resuming ${resumeIds.length} interrupted book audio job(s) in 3s...`);
+        setTimeout(() => enqueueBooksForAudio(resumeIds, true), 3000);
+      }
       resolve({ server, port: actualPort, url: `http://127.0.0.1:${actualPort}` });
     });
     server.on('error', reject);
