@@ -63,7 +63,14 @@ function updateAuthUI(user) {
   const userEmailEl = document.getElementById('cloudSyncUserEmail');
   if (signedOutBox) signedOutBox.classList.toggle('hidden', Boolean(user));
   if (signedInBox) signedInBox.classList.toggle('hidden', !user);
-  if (userEmailEl) userEmailEl.textContent = user ? (user.email || user.displayName || 'Signed In') : '';
+  const isGoogle = Boolean(user && (user.providerData || []).some(p => p.providerId === 'google.com'));
+  if (userEmailEl) {
+    const providerTag = user ? (isGoogle ? ' (Google)' : ' (Email)') : '';
+    userEmailEl.textContent = user ? `${user.email || user.displayName || 'Signed In'}${providerTag}` : '';
+  }
+  if (typeof window.__audioreadApplyAuthSource === 'function') {
+    window.__audioreadApplyAuthSource(isGoogle ? 'google' : 'local');
+  }
 }
 
 function getSyncDocRef(uid) {

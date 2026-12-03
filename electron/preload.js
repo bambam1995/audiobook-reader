@@ -13,3 +13,7 @@ contextBridge.exposeInMainWorld('desktopUpdater', {
     return () => ipcRenderer.removeListener('updater:status', handler);
   }
 });
+
+contextBridge.exposeInMainWorld('desktopFiles', {
+  pickFolder: () => ipcRenderer.invoke('files:pick-folder')
+});

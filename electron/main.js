@@ -331,6 +331,16 @@ function registerUpdaterIpc() {
     }
     return { ok: false };
   });
+
+  ipcMain.handle('files:pick-folder', async () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return { canceled: true, path: null };
+    const res = await dialog.showOpenDialog(mainWindow, {
+      title: 'Choose Your Books Folder',
+      properties: ['openDirectory']
+    });
+    if (res.canceled || !res.filePaths?.length) return { canceled: true, path: null };
+    return { canceled: false, path: res.filePaths[0] };
+  });
 }
 
 async function startEmbeddedServer() {

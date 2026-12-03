@@ -1760,23 +1760,68 @@
     showToast('Book removed from library.');
   });
 
-  // Upload book
+  // Upload one or multiple books from local device
   document.getElementById('uploadBookInput').addEventListener('change', async (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    showToast(`Uploading & parsing ${file.name}...`, 6000);
-    const fd = new FormData();
-    fd.append('ebook', file);
-    if (activeProfileId) fd.append('profileId', activeProfileId);
-    try {
-      const res = await api('/api/books/upload', { method: 'POST', body: fd });
+    const files = Array.from(e.target.files || []);
+    if (!files.length) return;
+    let addedCount = 0;
+    let lastTitle = '';
+    const errors = [];
+    for (let i = 0; i < files.length; i++) {
+      const file = files[i];
+      showToast(`Uploading & parsing ${files.length > 1 ? `(${i + 1}/${files.length}) ` : ''}${file.name}...`, 6000);
+      const fd = new FormData();
+      fd.append('ebook', file);
+      if (activeProfileId) fd.append('profileId', activeProfileId);
+      try {
+        const res = await api('/api/books/upload', { method: 'POST', body: fd });
+        addedCount++;
+        lastTitle = res.book?.title || file.name;
+      } catch (err) {
+        errors.push(`${file.name}: ${err.message}`);
+      }
+    }
+    e.target.value = '';
+    if (addedCount > 0) {
       await loadState();
       const profLabel = document.getElementById('activeProfileName')?.textContent || 'library';
-      showToast(`✅ Added "${res.book.title}" to ${profLabel}!`);
-    } catch (err) {
-      showToast(err.message, 5000);
-    } finally {
-      e.target.value = '';
+      showToast(addedCount === 1
+        ? `✅ Added "${lastTitle}" to ${profLabel}!`
+        : `✅ Added ${addedCount} books to ${profLabel}!`, 4500);
+    }
+    if (errors.length > 0) {
+      showToast(`⚠️ ${errors[0]}`, 5500);
+    }
+  });
+
+  // Clean Unified Book Source Switcher (auto-matches Google Sign-In vs Local/Email Account)
+  function setBookSourceTab(mode) {
+    const isGoogle = mode === 'google';
+    document.getElementById('sourceTabGoogle')?.classList.toggle('active', isGoogle);
+    document.getElementById('sourceTabLocal')?.classList.toggle('active', !isGoogle);
+    document.getElementById('bookSourceGooglePane')?.classList.toggle('hidden', !isGoogle);
+    document.getElementById('bookSourceLocalPane')?.classList.toggle('hidden', isGoogle);
+  }
+  window.__audioreadApplyAuthSource = setBookSourceTab;
+
+  document.getElementById('sourceTabGoogle')?.addEventListener('click', () => setBookSourceTab('google'));
+  document.getElementById('sourceTabLocal')?.addEventListener('click', () => setBookSourceTab('local'));
+
+  document.getElementById('chooseLocalBooksBtn')?.addEventListener('click', () => {
+    document.getElementById('uploadBookInput')?.click();
+  });
+
+  document.getElementById('pickLocalFolderBtn')?.addEventListener('click', async () => {
+    if (window.desktopFiles?.pickFolder) {
+      const picked = await window.desktopFiles.pickFolder();
+      if (!picked?.canceled && picked?.path) {
+        const inp = document.getElementById('calibreDirInput');
+        if (inp) inp.value = picked.path;
+        await syncCalibre();
+      }
+    } else {
+      // On Web/Mobile/Pi, open the local file chooser directly
+      document.getElementById('uploadBookInput')?.click();
     }
   });
 
