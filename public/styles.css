@@ -316,7 +316,7 @@ button, .icon-btn, label.btn-secondary {
   transform: translateY(-50%);
   opacity: 0.65;
 }
-.search-wrap input, input[type="text"], input[type="password"], .dark-select, .dark-textarea {
+.search-wrap input, input[type="text"], input[type="email"], input[type="password"], .dark-select, .dark-textarea {
   background: var(--card);
   color: var(--text);
   border: 1px solid var(--border);

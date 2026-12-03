@@ -105,6 +105,7 @@
     renderLibrary();
     updateMiniPlayer();
   }
+  window.__audioreadReloadState = loadState;
 
   function updateProfilePill() {
     const avatarEl = document.getElementById('activeProfileAvatar');
@@ -734,6 +735,7 @@
             body: JSON.stringify({ profileId: activeProfileId, finished: true })
           });
           appState.progress[currentBook.id] = res.progress;
+          window.AudioReadCloudSync?.schedulePush();
           showToast(`🏆 Finished "${currentBook.title}"!`, 4500);
         } catch {
           showToast('Reached the end of the book!');
@@ -759,6 +761,7 @@
       });
       appState.progress[currentBook.id] = res.progress;
       appState.lastBookId = currentBook.id;
+      window.AudioReadCloudSync?.schedulePush();
     } catch { /* silent */ }
   }
 
@@ -1262,6 +1265,7 @@
       appState.progress[currentBook.id] = res.progress;
       updateToggleFinishedBtn();
       renderLibrary();
+      window.AudioReadCloudSync?.schedulePush();
       showToast(nextFinished
         ? `🏆 Marked "${currentBook.title}" as Finished!`
         : `↩ Unmarked "${currentBook.title}" as Finished.`);
@@ -1342,6 +1346,7 @@
       appState.notes[currentBook.id] = res.notes;
       renderTranscript();
       updatePassageUI();
+      window.AudioReadCloudSync?.schedulePush();
       showToast('✨ Highlight & note saved!');
     } catch (err) {
       showToast(err.message, 4000);
@@ -1456,6 +1461,7 @@
       })
     });
     appState.bookmarks[currentBook.id] = res.bookmarks;
+    window.AudioReadCloudSync?.schedulePush();
     showToast('🔖 Bookmark saved!');
   });
 
@@ -1830,6 +1836,10 @@
     populateSettingsUI();
     openModal('settingsModal');
   });
+  document.getElementById('cloudSyncBadge')?.addEventListener('click', () => {
+    populateSettingsUI();
+    openModal('settingsModal');
+  });
   document.querySelectorAll('.close-modal').forEach(btn => {
     btn.addEventListener('click', () => closeModal(btn.dataset.close));
   });
@@ -1967,6 +1977,7 @@
         updatePassageUI();
       }
       closeModal('settingsModal');
+      window.AudioReadCloudSync?.schedulePush();
       showToast('✅ All settings saved!');
     } catch (err) {
       showToast(err.message, 4000);

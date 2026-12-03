@@ -37,6 +37,10 @@
           <span id="activeProfileName">Main Library</span>
           <span class="caret">▾</span>
         </button>
+        <button id="cloudSyncBadge" class="pill-btn pill-ok hidden" title="Cloud Sync Active">
+          <span>☁️</span>
+          <span class="btn-label">Synced</span>
+        </button>
         <button id="apiStatusPill" class="pill-btn pill-warn" title="Voice & Engine Settings">
           <span class="dot"></span>
           <span id="apiStatusText">Free Neural</span>
@@ -508,6 +512,48 @@
 
         <hr class="divider" />
 
+        <!-- Cross-Device Cloud Sync (Firebase Auth + Firestore) -->
+        <div class="network-box" style="margin-bottom: 14px;">
+          <div class="eyebrow" style="margin-bottom: 6px;">☁️ CROSS-DEVICE CLOUD SYNC (PHONE • IPAD • PC • MAC • PI)</div>
+          <div id="cloudSyncStatusText" class="muted-sm" style="margin-bottom: 10px;">
+            Sign in to sync your listening position, bookmarks, notes, profiles &amp; finished books across every device.
+          </div>
+
+          <div id="cloudSyncSignedOut">
+            <button id="cloudSyncGoogleBtn" class="btn-primary" type="button" style="width:100%;">
+              🔐 Sign in with Google
+            </button>
+            <div style="text-align:center; margin-top:8px;">
+              <button id="toggleEmailAuthBtn" class="link-btn" type="button">or sign in with Email &amp; Password ▾</button>
+            </div>
+            <div id="cloudSyncEmailBox" class="hidden" style="margin-top:8px;">
+              <div class="input-row" style="margin-bottom:6px;">
+                <input type="email" id="cloudSyncEmail" placeholder="Email address" autocomplete="email" />
+                <input type="password" id="cloudSyncPassword" placeholder="Password (6+ chars)" autocomplete="current-password" />
+              </div>
+              <div style="display:flex; gap:8px;">
+                <button id="cloudSyncSignInBtn" class="btn-secondary" type="button" style="flex:1;">Sign In</button>
+                <button id="cloudSyncSignUpBtn" class="btn-secondary" type="button" style="flex:1;">Create Account</button>
+              </div>
+              <div style="text-align:right; margin-top:6px;">
+                <button id="cloudSyncResetPassBtn" class="link-btn" type="button">Forgot password?</button>
+              </div>
+            </div>
+            <div id="cloudSyncError" class="muted-sm hidden" style="color:#fb7185; margin-top:6px;"></div>
+            <div id="cloudSyncInfo" class="muted-sm hidden" style="color:#6ee7b7; margin-top:6px;"></div>
+          </div>
+
+          <div id="cloudSyncSignedIn" class="hidden">
+            <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+              <span id="cloudSyncUserEmail" style="font-weight:600; color:#6ee7b7; font-size:0.88rem;"></span>
+              <div style="display:flex; gap:6px;">
+                <button id="cloudSyncNowBtn" class="btn-secondary-sm" type="button">↻ Sync Now</button>
+                <button id="cloudSyncSignOutBtn" class="btn-ghost btn-danger-text" type="button" style="padding:4px 10px; font-size:0.8rem;">Sign Out</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
         <!-- Direct Cloud Sync (Google Drive) & Local / iCloud Folder -->
         <div class="form-group">
           <label for="googleDriveUrlInput">☁️ Direct Google Drive Folder Sync</label>
@@ -606,5 +652,6 @@
   <audio id="audioEl" preload="auto"></audio>
 
   <script src="/app.js"></script>
+  <script type="module" src="/cloudSyncClient.js"></script>
 </body>
 </html>

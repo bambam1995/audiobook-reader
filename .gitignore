@@ -25,6 +25,8 @@ turbo_pc_worker.*
 turbo_gpu_worker.*
 run_turbo_worker.bat
 .turbo-venv/
+.firebaserc
+firebase.json
 
 # OS junk
 .DS_Store

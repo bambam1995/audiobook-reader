@@ -1658,6 +1658,225 @@ app.post('/api/cache/clear', (req, res) => {
   res.json({ ok: true, cacheStats: getCacheStats(AUDIO_CACHE_DIR) });
 });
 
+// --- Cross-Platform Cloud Sync (Firebase Firestore Export & Timestamp-Aware Merge) ---
+function normBookSyncKey(title, author) {
+  const t = String(title || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const a = String(author || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  return `${t}||${a}`;
+}
+
+function buildCloudSyncPayload() {
+  const bookById = new Map(db.books.map(b => [b.id, b]));
+  const bookProfiles = {};
+  for (const b of db.books) {
+    const key = normBookSyncKey(b.title, b.author);
+    if (key !== '||' && Array.isArray(b.profileIds)) {
+      bookProfiles[key] = [...b.profileIds];
+    }
+  }
+
+  const profileState = {};
+  for (const [pid, ps] of Object.entries(db.profileState || {})) {
+    const progress = {};
+    for (const [bid, prog] of Object.entries(ps.progress || {})) {
+      const b = bookById.get(bid);
+      if (!b) continue;
+      progress[normBookSyncKey(b.title, b.author)] = { ...prog };
+    }
+    const bookmarks = {};
+    for (const [bid, bms] of Object.entries(ps.bookmarks || {})) {
+      const b = bookById.get(bid);
+      if (!b || !Array.isArray(bms) || bms.length === 0) continue;
+      bookmarks[normBookSyncKey(b.title, b.author)] = bms.slice(0, 100);
+    }
+    const notes = {};
+    for (const [bid, nts] of Object.entries(ps.notes || {})) {
+      const b = bookById.get(bid);
+      if (!b || !Array.isArray(nts) || nts.length === 0) continue;
+      notes[normBookSyncKey(b.title, b.author)] = nts.slice(0, 150);
+    }
+    const lastBook = ps.lastBookId ? bookById.get(ps.lastBookId) : null;
+    profileState[pid] = {
+      progress,
+      bookmarks,
+      notes,
+      lastBookKey: lastBook ? normBookSyncKey(lastBook.title, lastBook.author) : null
+    };
+  }
+
+  // Strictly non-secret settings (NEVER sync apiKey or local OS calibreDir!)
+  const settings = {
+    engine: db.settings.engine || 'edge',
+    edgeVoice: db.settings.edgeVoice || 'en-US-AndrewMultilingualNeural',
+    kokoroVoice: db.settings.kokoroVoice || 'am_michael',
+    voice: db.settings.voice || 'Charon',
+    playbackRate: db.settings.playbackRate || 1.0,
+    autoScroll: db.settings.autoScroll !== false,
+    googleDriveUrl: db.settings.googleDriveUrl || '',
+    pronunciations: Array.isArray(db.settings.pronunciations) ? db.settings.pronunciations.slice(0, 100) : []
+  };
+
+  return {
+    schemaVersion: 1,
+    updatedAt: new Date().toISOString(),
+    deviceName: os.hostname().slice(0, 80),
+    profiles: (db.profiles || []).slice(0, 25),
+    profileState,
+    bookProfiles,
+    settings
+  };
+}
+
+app.get('/api/cloud-sync/export', (req, res) => {
+  res.json(buildCloudSyncPayload());
+});
+
+app.post('/api/cloud-sync/merge', (req, res) => {
+  const remote = req.body;
+  if (!remote || typeof remote !== 'object') {
+    return res.status(400).json({ error: 'Invalid cloud sync payload.' });
+  }
+
+  let changed = false;
+  const bookByKey = new Map();
+  for (const b of db.books) {
+    bookByKey.set(normBookSyncKey(b.title, b.author), b);
+  }
+
+  // 1. Merge profiles (union by id)
+  if (Array.isArray(remote.profiles)) {
+    const existingIds = new Set(db.profiles.map(p => p.id));
+    for (const rp of remote.profiles) {
+      if (rp?.id && rp?.name && !existingIds.has(rp.id) && db.profiles.length < 25) {
+        db.profiles.push({
+          id: String(rp.id).slice(0, 40),
+          name: String(rp.name).slice(0, 40),
+          avatar: String(rp.avatar || '🎧').slice(0, 8),
+          color: String(rp.color || '#f59e0b').slice(0, 16),
+          createdAt: rp.createdAt || new Date().toISOString()
+        });
+        existingIds.add(rp.id);
+        changed = true;
+      }
+    }
+  }
+
+  // 2. Merge book profile assignments
+  if (remote.bookProfiles && typeof remote.bookProfiles === 'object') {
+    for (const [bKey, pIds] of Object.entries(remote.bookProfiles)) {
+      const localBook = bookByKey.get(bKey);
+      if (localBook && Array.isArray(pIds) && pIds.length > 0) {
+        const merged = [...new Set([...(localBook.profileIds || []), ...pIds])];
+        if (merged.length !== (localBook.profileIds || []).length) {
+          localBook.profileIds = merged;
+          changed = true;
+        }
+      }
+    }
+  }
+
+  // 3. Merge per-profile progress, bookmarks, notes & lastBook
+  if (remote.profileState && typeof remote.profileState === 'object') {
+    for (const [pid, rState] of Object.entries(remote.profileState)) {
+      if (!rState || typeof rState !== 'object') continue;
+      const lState = ensureProfileState(db, pid);
+
+      // Progress: newest timestamp wins per book
+      for (const [bKey, rProg] of Object.entries(rState.progress || {})) {
+        const localBook = bookByKey.get(bKey);
+        if (!localBook || !rProg) continue;
+        const lProg = lState.progress[localBook.id];
+        const rTime = Date.parse(rProg.finishedAt || rProg.lastPlayedAt || 0) || 0;
+        const lTime = Date.parse(lProg?.finishedAt || lProg?.lastPlayedAt || 0) || 0;
+        if (!lProg || rTime > lTime) {
+          lState.progress[localBook.id] = {
+            chapterIndex: Number(rProg.chapterIndex) || 0,
+            chunkIndex: Number(rProg.chunkIndex) || 0,
+            timeOffset: Number(rProg.timeOffset) || 0,
+            percent: Number(rProg.percent) || 0,
+            finished: Boolean(rProg.finished),
+            ...(rProg.finishedAt ? { finishedAt: rProg.finishedAt } : {}),
+            lastPlayedAt: rProg.lastPlayedAt || new Date().toISOString()
+          };
+          changed = true;
+        }
+      }
+
+      // Bookmarks: union by id
+      for (const [bKey, rBms] of Object.entries(rState.bookmarks || {})) {
+        const localBook = bookByKey.get(bKey);
+        if (!localBook || !Array.isArray(rBms)) continue;
+        if (!lState.bookmarks[localBook.id]) lState.bookmarks[localBook.id] = [];
+        const existing = new Set(lState.bookmarks[localBook.id].map(x => x.id));
+        for (const bm of rBms) {
+          if (bm?.id && !existing.has(bm.id)) {
+            lState.bookmarks[localBook.id].push(bm);
+            existing.add(bm.id);
+            changed = true;
+          }
+        }
+      }
+
+      // Notes: union by id
+      if (!lState.notes) lState.notes = {};
+      for (const [bKey, rNotes] of Object.entries(rState.notes || {})) {
+        const localBook = bookByKey.get(bKey);
+        if (!localBook || !Array.isArray(rNotes)) continue;
+        if (!lState.notes[localBook.id]) lState.notes[localBook.id] = [];
+        const existing = new Set(lState.notes[localBook.id].map(x => x.id));
+        for (const nt of rNotes) {
+          if (nt?.id && !existing.has(nt.id)) {
+            lState.notes[localBook.id].push(nt);
+            existing.add(nt.id);
+            changed = true;
+          }
+        }
+      }
+
+      // Last book played
+      if (rState.lastBookKey) {
+        const lastLocal = bookByKey.get(rState.lastBookKey);
+        if (lastLocal) {
+          const rLastProg = rState.progress?.[rState.lastBookKey];
+          const curLastProg = lState.lastBookId ? lState.progress?.[lState.lastBookId] : null;
+          const rT = Date.parse(rLastProg?.lastPlayedAt || 0) || 0;
+          const lT = Date.parse(curLastProg?.lastPlayedAt || 0) || 0;
+          if (!lState.lastBookId || rT > lT) {
+            lState.lastBookId = lastLocal.id;
+            changed = true;
+          }
+        }
+      }
+    }
+  }
+
+  // 4. Merge non-secret settings (Google Drive URL, pronunciations, playbackRate)
+  if (remote.settings && typeof remote.settings === 'object') {
+    if (remote.settings.googleDriveUrl && !db.settings.googleDriveUrl) {
+      db.settings.googleDriveUrl = String(remote.settings.googleDriveUrl).trim();
+      changed = true;
+    }
+    if (Array.isArray(remote.settings.pronunciations)) {
+      const localProns = Array.isArray(db.settings.pronunciations) ? db.settings.pronunciations : [];
+      const seen = new Set(localProns.map(p => `${p.find}||${p.replace}`.toLowerCase()));
+      for (const rp of remote.settings.pronunciations) {
+        if (rp?.find && rp?.replace) {
+          const k = `${rp.find}||${rp.replace}`.toLowerCase();
+          if (!seen.has(k)) {
+            localProns.push({ find: String(rp.find), replace: String(rp.replace) });
+            seen.add(k);
+            changed = true;
+          }
+        }
+      }
+      db.settings.pronunciations = localProns;
+    }
+  }
+
+  if (changed) saveDb();
+  res.json({ ok: true, changed, merged: buildCloudSyncPayload() });
+});
+
 // Fleet Standard Backup / Restore / Reset
 app.get('/api/export-backup', (req, res) => {
   const dateStr = new Date().toISOString().slice(0, 10);
