@@ -11,6 +11,8 @@ import {
   createUserWithEmailAndPassword,
   sendPasswordResetEmail,
   signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
   GoogleAuthProvider,
   signOut
 } from 'https://www.gstatic.com/firebasejs/11.6.0/firebase-auth.js';
@@ -153,6 +155,13 @@ function stopLiveListener() {
   }
 }
 
+// Complete any pending Google Sign-In redirect (used when popups are blocked on mobile/iPad/desktop)
+getRedirectResult(auth).catch((err) => {
+  if (err && err.code !== 'auth/popup-closed-by-user') {
+    console.warn('Google redirect sign-in error:', err.message);
+  }
+});
+
 onAuthStateChanged(auth, async (user) => {
   currentUser = user || null;
   updateAuthUI(currentUser);
@@ -201,7 +210,14 @@ function wireCloudSyncControls() {
     try {
       await signInWithPopup(auth, googleProvider);
     } catch (err) {
-      if (err.code === 'auth/unauthorized-domain') {
+      if (err.code === 'auth/popup-blocked' || err.code === 'auth/cancelled-popup-request') {
+        showInfo('Popup blocked — redirecting to Google Sign-In...');
+        try {
+          await signInWithRedirect(auth, googleProvider);
+        } catch (redirErr) {
+          showErr(redirErr.message.replace(/^Firebase:\s*/i, ''));
+        }
+      } else if (err.code === 'auth/unauthorized-domain') {
         emailBox?.classList.remove('hidden');
         showErr('Google Sign-In requires localhost or an authorized domain. Use Email & Password below on custom LAN IPs.');
       } else if (err.code !== 'auth/popup-closed-by-user') {

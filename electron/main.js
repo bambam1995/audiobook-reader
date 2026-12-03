@@ -368,8 +368,23 @@ function createWindow(url) {
     mainWindow.show();
   });
 
-  // Open external links (e.g., Google AI Studio or update downloads) in the user's system browser
+  // Allow Firebase/Google OAuth sign-in popups inside Electron, open other external links in default browser
   mainWindow.webContents.setWindowOpenHandler(({ url: targetUrl }) => {
+    if (
+      targetUrl.includes('firebaseapp.com/__/auth') ||
+      targetUrl.includes('accounts.google.com') ||
+      targetUrl.startsWith('about:blank')
+    ) {
+      return {
+        action: 'allow',
+        overrideBrowserWindowOptions: {
+          width: 520,
+          height: 680,
+          autoHideMenuBar: true,
+          backgroundColor: '#0b0f19'
+        }
+      };
+    }
     if (targetUrl.startsWith('http://') || targetUrl.startsWith('https://')) {
       if (!targetUrl.startsWith(serverUrl)) {
         shell.openExternal(targetUrl);
@@ -464,6 +479,11 @@ app.on('second-instance', () => {
 });
 
 app.whenReady().then(async () => {
+  // Use standard Chrome User-Agent so Google Sign-In OAuth popups work cleanly inside the desktop app
+  app.userAgentFallback = app.userAgentFallback
+    .replace(/Electron\/\S+\s?/g, '')
+    .replace(/AudioRead\/\S+\s?/g, '')
+    .trim();
   setupAppMenu();
   registerUpdaterIpc();
   const url = await startEmbeddedServer();
