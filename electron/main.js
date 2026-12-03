@@ -338,8 +338,14 @@ async function startEmbeddedServer() {
   process.env.DATA_DIR = path.join(app.getPath('userData'), 'data');
 
   const { startServer } = require('../server');
-  // Bind to localhost on an automatically assigned free port so it never conflicts with other apps
-  const result = await startServer({ port: 0, host: '127.0.0.1' });
+  // Use a consistent localhost port so IndexedDB/localStorage (Firebase login & active profile) persist across restarts
+  const PREFERRED_DESKTOP_PORT = 49090;
+  let result;
+  try {
+    result = await startServer({ port: PREFERRED_DESKTOP_PORT, host: '127.0.0.1' });
+  } catch {
+    result = await startServer({ port: 0, host: '127.0.0.1' });
+  }
   httpServer = result.server;
   serverUrl = result.url;
   return serverUrl;
