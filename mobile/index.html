@@ -5,10 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#0b0f19" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="AudioRead" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" href="./icon.svg" type="image/svg+xml" />
-  <link rel="apple-touch-icon" href="./icon-512.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="./icon-180.png" />
   <title>AudioRead — Standalone Mobile Audiobook Reader</title>
 </head>
 <body>
@@ -19,20 +20,24 @@
         <div class="brand-icon">🎧</div>
         <div class="brand-text">
           <h1>AudioRead</h1>
-          <span class="brand-sub">Standalone Offline Reader</span>
+          <span class="brand-sub">Standalone iPhone, iPad &amp; Android Reader</span>
         </div>
       </div>
 
       <div class="topbar-actions">
+        <button id="cloudSyncBadge" class="pill-btn pill-ok hidden" title="Cloud Sync Active">
+          <span>☁️</span>
+          <span class="btn-label">Synced</span>
+        </button>
         <button id="profileSwitcherBtn" class="pill-btn profile-pill" title="Switch Profile">
           <span id="activeProfileAvatar">🎧</span>
           <span id="activeProfileName">Main</span>
           <span class="caret">▾</span>
         </button>
-        <label class="icon-btn" title="Import EPUB, DOCX, or TXT" for="importBookInput">
+        <label class="icon-btn" title="Import EPUB, AZW3, MOBI, DOCX, RTF, HTML, or TXT" for="importBookInput">
           <span>＋</span>
           <span class="btn-label">Import</span>
-          <input type="file" id="importBookInput" accept=".epub,.docx,.txt,.md" multiple hidden />
+          <input type="file" id="importBookInput" accept=".epub,.azw3,.kf8,.mobi,.azw,.prc,.docx,.rtf,.html,.htm,.txt,.md" multiple hidden />
         </label>
         <button id="openSettingsBtn" class="icon-btn" title="Voice & Cloud Settings">
           <span>⚙</span>
@@ -70,6 +75,12 @@
         <select id="authorFilter" class="dark-select" aria-label="Filter by Author">
           <option value="">All Authors</option>
         </select>
+        <select id="statusFilter" class="dark-select" aria-label="Filter by Status">
+          <option value="">All Status</option>
+          <option value="listening">🎧 Listening</option>
+          <option value="finished">🏆 Finished</option>
+          <option value="unstarted">✨ Unstarted</option>
+        </select>
         <div class="lib-count" id="libraryCount">0 books</div>
       </section>
 
@@ -77,8 +88,8 @@
 
       <section id="emptyLibrary" class="empty-state hidden">
         <div class="empty-icon">📚</div>
-        <h3>Your phone library is empty</h3>
-        <p>Tap <strong>＋</strong> above to import <strong>.epub</strong>, <strong>.docx</strong>, or <strong>.txt</strong> books from your phone — or open <strong>⚙ Settings</strong> to sync a Google Drive folder.</p>
+        <h3>Your mobile library is empty</h3>
+        <p>Tap <strong>＋</strong> above to import <strong>.epub</strong>, <strong>.azw3</strong>, <strong>.mobi</strong>, <strong>.docx</strong>, or <strong>.txt</strong> books from your phone — or open <strong>⚙ Settings</strong> for Cloud Sync.</p>
       </section>
     </main>
 
@@ -91,6 +102,7 @@
           <button id="modeReadBtn" class="mode-tab" data-mode="read">📖 Read</button>
         </div>
         <div class="player-nav-right">
+          <button id="toggleFinishedBtn" class="btn-ghost" title="Mark Finished">🏆</button>
           <button id="playerProfilesBtn" class="btn-ghost" title="Assign book to profiles">👤</button>
           <button id="openChaptersBtn" class="btn-ghost" title="Chapters & Bookmarks">☰</button>
           <button id="deleteBookBtn" class="btn-ghost btn-danger-text" title="Delete book">🗑</button>
@@ -282,7 +294,7 @@
         <div class="form-group">
           <label for="engineSelect">Voice Engine</label>
           <select id="engineSelect" class="dark-select full-width">
-            <option value="device">Android / Google On-Device Voices — Free Forever ($0, 100% Offline)</option>
+            <option value="device">iPhone / Android On-Device Voices — Free Forever ($0, 100% Offline)</option>
             <option value="gemini">Google Gemini 3.8 TTS — Studio AI Voices (Requires API Key)</option>
           </select>
         </div>
@@ -291,7 +303,7 @@
           <div class="form-group">
             <label for="deviceVoiceSelect">On-Device Voice</label>
             <select id="deviceVoiceSelect" class="dark-select full-width"></select>
-            <div class="form-hint">Uses your phone's built-in Google Speech Synthesis — works offline anywhere for $0.</div>
+            <div class="form-hint">Uses your iPhone, iPad, or Android built-in speech voices — works offline anywhere for $0.</div>
           </div>
         </div>
 
@@ -320,13 +332,74 @@
 
         <hr class="divider" />
 
-        <div class="form-group">
-          <label for="googleDriveUrlInput">☁️ Direct Google Drive Folder Sync</label>
-          <div class="input-row">
-            <input type="text" id="googleDriveUrlInput" placeholder="https://drive.google.com/drive/folders/..." />
-            <button id="syncGdriveBtn" class="btn-secondary" type="button">☁️ Sync</button>
+        <!-- Cross-Device Cloud Sync (Firebase Auth + Firestore) -->
+        <div class="network-box">
+          <div class="eyebrow" style="margin-bottom: 6px;">☁️ CROSS-DEVICE CLOUD SYNC (PHONE • IPAD • PC • MAC • PI)</div>
+          <div id="cloudSyncStatusText" class="muted-sm" style="margin-bottom: 10px;">
+            Sign in to sync across Phone, iPad, PC, Mac &amp; Pi
           </div>
-          <div class="form-hint">Share your Drive folder as <strong>Anyone with the link (Viewer)</strong> to pull books straight onto your phone.</div>
+
+          <div id="cloudSyncSignedOut">
+            <button id="cloudSyncGoogleBtn" class="btn-primary" type="button" style="width:100%;">
+              🔐 Sign in with Google
+            </button>
+            <div style="text-align:center; margin-top:8px;">
+              <button id="toggleEmailAuthBtn" class="link-btn" type="button">or sign in with Email &amp; Password ▾</button>
+            </div>
+            <div id="cloudSyncEmailBox" class="hidden" style="margin-top:8px;">
+              <div class="input-row" style="margin-bottom:6px;">
+                <input type="email" id="cloudSyncEmail" placeholder="Email address" autocomplete="email" />
+                <input type="password" id="cloudSyncPassword" placeholder="Password (6+ chars)" autocomplete="current-password" />
+              </div>
+              <div style="display:flex; gap:8px;">
+                <button id="cloudSyncSignInBtn" class="btn-secondary" type="button" style="flex:1;">Sign In</button>
+                <button id="cloudSyncSignUpBtn" class="btn-secondary" type="button" style="flex:1;">Create Account</button>
+              </div>
+              <div style="text-align:right; margin-top:6px;">
+                <button id="cloudSyncResetPassBtn" class="link-btn" type="button">Forgot password?</button>
+              </div>
+            </div>
+            <div id="cloudSyncError" class="muted-sm hidden" style="color:#fb7185; margin-top:6px;"></div>
+            <div id="cloudSyncInfo" class="muted-sm hidden" style="color:#6ee7b7; margin-top:6px;"></div>
+          </div>
+
+          <div id="cloudSyncSignedIn" class="hidden">
+            <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+              <span id="cloudSyncUserEmail" style="font-weight:600; color:#6ee7b7; font-size:0.88rem;"></span>
+              <div style="display:flex; gap:6px;">
+                <button id="cloudSyncNowBtn" class="btn-secondary-sm" type="button">↻ Sync Now</button>
+                <button id="cloudSyncSignOutBtn" class="btn-ghost btn-danger-text" type="button" style="padding:4px 10px; font-size:0.8rem;">Sign Out</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Unified Book Source Switcher -->
+        <div class="network-box">
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:10px; flex-wrap:wrap;">
+            <div class="eyebrow" style="margin:0;">📚 BOOK SOURCE</div>
+            <div class="source-switch" role="tablist" aria-label="Choose Book Source">
+              <button id="sourceTabGoogle" class="source-tab" type="button">☁️ Google Drive</button>
+              <button id="sourceTabLocal" class="source-tab active" type="button">📁 Local Device</button>
+            </div>
+          </div>
+
+          <div id="bookSourceGooglePane" class="hidden">
+            <div style="display:flex; gap:8px; margin-bottom:8px; flex-wrap:wrap;">
+              <a href="https://drive.google.com/drive/my-drive" target="_blank" rel="noopener" class="btn-primary" style="flex:1; text-align:center; text-decoration:none;">
+                📂 Open My Drive
+              </a>
+              <button id="syncGdriveBtn" class="btn-secondary" type="button" style="flex:1;">☁️ Sync Folder</button>
+            </div>
+            <input type="text" id="googleDriveUrlInput" class="full-width" style="width:100%;" placeholder="Shared Google Drive folder URL (Anyone with link → Viewer)" />
+          </div>
+
+          <div id="bookSourceLocalPane">
+            <button id="chooseLocalBooksBtn" class="btn-primary" type="button" style="width:100%;">
+              📂 Choose Books from Device
+            </button>
+            <div class="form-hint" style="margin-top:6px;">Import .epub, .azw3, .mobi, .docx, .rtf, .html, or .txt files straight from Files or iCloud Drive.</div>
+          </div>
         </div>
 
         <div class="cache-panel">

@@ -32,11 +32,24 @@ export async function getDeviceVoices() {
     }
   }
 
-  // Browser Web Speech fallback for local testing
+  // Browser / iOS Safari Web Speech fallback
   if ('speechSynthesis' in window) {
     let list = window.speechSynthesis.getVoices();
     if (!list.length) {
-      await new Promise(r => setTimeout(r, 250));
+      await new Promise((resolve) => {
+        let done = false;
+        const finish = () => {
+          if (done) return;
+          done = true;
+          resolve();
+        };
+        const prev = window.speechSynthesis.onvoiceschanged;
+        window.speechSynthesis.onvoiceschanged = () => {
+          try { if (typeof prev === 'function') prev(); } catch { /* ignore */ }
+          finish();
+        };
+        setTimeout(finish, 400);
+      });
       list = window.speechSynthesis.getVoices();
     }
     const en = list
@@ -61,6 +74,44 @@ export async function stopSpeaking() {
   }
 }
 
+function splitSpeechSegments(text, maxLen = 260) {
+  const clean = String(text || '').replace(/\s+/g, ' ').trim();
+  if (!clean) return [];
+  if (clean.length <= maxLen) return [clean];
+  const sentences = clean.match(/[^.!?]+[.!?]+["”’')\]]*|[^.!?]+$/g) || [clean];
+  const segments = [];
+  let cur = '';
+  for (const s of sentences) {
+    const part = s.trim();
+    if (!part) continue;
+    if (cur && (cur.length + part.length + 1) > maxLen) {
+      segments.push(cur);
+      cur = part;
+    } else {
+      cur = cur ? `${cur} ${part}` : part;
+    }
+  }
+  if (cur) segments.push(cur);
+  return segments.length > 0 ? segments : [clean];
+}
+
+function speakWebUtterance(segment, rate, voiceIndex) {
+  return new Promise((resolve, reject) => {
+    const utt = new SpeechSynthesisUtterance(segment);
+    utt.rate = rate;
+    const voices = window.speechSynthesis.getVoices();
+    if (voiceIndex >= 0 && voices[voiceIndex]) {
+      utt.voice = voices[voiceIndex];
+    }
+    utt.onend = () => resolve(!stopRequested);
+    utt.onerror = (e) => {
+      if (stopRequested || e.error === 'interrupted' || e.error === 'canceled') resolve(false);
+      else reject(new Error(`Speech error: ${e.error}`));
+    };
+    window.speechSynthesis.speak(utt);
+  });
+}
+
 async function speakWithDevice(text, settings) {
   stopRequested = false;
   const rate = Math.max(0.5, Math.min(2.0, settings.playbackRate || 1.0));
@@ -81,23 +132,18 @@ async function speakWithDevice(text, settings) {
     return !stopRequested;
   }
 
-  // Browser fallback
-  return new Promise((resolve, reject) => {
-    if (!('speechSynthesis' in window)) return reject(new Error('Speech synthesis not supported in this browser.'));
-    window.speechSynthesis.cancel();
-    const utt = new SpeechSynthesisUtterance(text);
-    utt.rate = rate;
-    const voices = window.speechSynthesis.getVoices();
-    if (settings.deviceVoiceIndex >= 0 && voices[settings.deviceVoiceIndex]) {
-      utt.voice = voices[settings.deviceVoiceIndex];
-    }
-    utt.onend = () => resolve(!stopRequested);
-    utt.onerror = (e) => {
-      if (stopRequested || e.error === 'interrupted' || e.error === 'canceled') resolve(false);
-      else reject(new Error(`Speech error: ${e.error}`));
-    };
-    window.speechSynthesis.speak(utt);
-  });
+  // Browser / iOS Safari fallback: split >260 char passages so iOS never truncates speech
+  if (!('speechSynthesis' in window)) {
+    throw new Error('Speech synthesis not supported in this browser.');
+  }
+  window.speechSynthesis.cancel();
+  const segments = splitSpeechSegments(text, 260);
+  for (const seg of segments) {
+    if (stopRequested) return false;
+    const ok = await speakWebUtterance(seg, rate, settings.deviceVoiceIndex);
+    if (!ok || stopRequested) return false;
+  }
+  return !stopRequested;
 }
 
 async function generateGeminiWavBlob(text, settings) {
@@ -159,6 +205,7 @@ async function speakWithGemini(text, settings) {
 
   return new Promise((resolve, reject) => {
     const audio = new Audio(URL.createObjectURL(blob));
+    audio.setAttribute('playsinline', '');
     audio.playbackRate = settings.playbackRate || 1.0;
     activeAudioEl = audio;
     audio.onended = () => {

@@ -648,6 +648,11 @@
     if (dockPlay) dockPlay.textContent = icon;
     const carPlay = document.getElementById('carPlayBtn');
     if (carPlay) carPlay.textContent = icon;
+    if ('mediaSession' in navigator) {
+      try {
+        navigator.mediaSession.playbackState = isPlaying ? 'playing' : 'paused';
+      } catch { /* ignore */ }
+    }
   }
 
   // --- Mobile Player / Read-Along Mode Switcher ---

@@ -5,10 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#0b0f19" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="AudioRead" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" href="/icon.svg" type="image/svg+xml" />
-  <link rel="apple-touch-icon" href="/icon.svg" />
+  <link rel="icon" href="/icon-512.png" type="image/png" sizes="512x512" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/icon-180.png" />
   <title>AudioRead — Private Audiobook Reader</title>
   <link rel="stylesheet" href="/styles.css" />
 </head>
@@ -667,7 +669,7 @@
   <div id="toast" class="toast hidden"></div>
 
   <!-- Hidden HTML5 Audio Element -->
-  <audio id="audioEl" preload="auto"></audio>
+  <audio id="audioEl" preload="auto" playsinline></audio>
 
   <script src="/app.js"></script>
   <script type="module" src="/cloudSyncClient.js"></script>

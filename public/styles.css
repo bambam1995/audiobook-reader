@@ -56,7 +56,7 @@ a { color: var(--sky); }
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 12px 20px;
+  padding: max(12px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right)) 12px max(20px, env(safe-area-inset-left));
   background: rgba(11, 15, 25, 0.9);
   backdrop-filter: blur(14px);
   border-bottom: 1px solid var(--border);
@@ -142,6 +142,11 @@ button, .icon-btn, label.btn-secondary {
   cursor: pointer;
   border: none;
   transition: all 0.16s ease;
+}
+
+button, a, .book-card, .chunk-item {
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
 }
 
 .pill-btn {
@@ -1069,7 +1074,7 @@ button, .icon-btn, label.btn-secondary {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 10px 18px;
+  padding: 10px 18px calc(10px + env(safe-area-inset-bottom, 0px));
   background: rgba(22, 31, 50, 0.96);
   backdrop-filter: blur(14px);
   border-top: 1px solid rgba(245, 158, 11, 0.35);

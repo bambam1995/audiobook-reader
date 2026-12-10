@@ -14,8 +14,11 @@ import {
 import { parseLocalFile, escapeHtml } from './parser.js';
 import { getDeviceVoices, speakPassage, stopSpeaking, GEMINI_VOICES } from './tts.js';
 import { syncGoogleDriveOnPhone } from './cloudSync.js';
+import { initMobileCloudSync } from './firebaseSync.js';
 
 let data = null;
+let cloudSync = null;
+let stepChunkHandler = null;
 let deviceVoices = [];
 let activeProfileId = localStorage.getItem('audioread_mobile_profile') || 'main';
 let selectedNewAvatar = '🎧';
@@ -89,6 +92,7 @@ function renderLibrary() {
   const pState = getProfileState();
   const search = (document.getElementById('searchInput').value || '').toLowerCase().trim();
   const authorFilter = document.getElementById('authorFilter').value;
+  const statusFilter = document.getElementById('statusFilter')?.value || '';
 
   const authorSel = document.getElementById('authorFilter');
   const authors = [...new Set(books.map(b => b.author).filter(Boolean))].sort();
@@ -99,14 +103,14 @@ function renderLibrary() {
 
   const continueCard = document.getElementById('continueCard');
   const lastBook = books.find(b => b.id === pState.lastBookId);
-  if (lastBook && !search && !authorFilter) {
+  if (lastBook && !search && !authorFilter && !statusFilter) {
     const prog = pState.progress[lastBook.id] || { chapterIndex: 0, percent: 0 };
     const chTitle = lastBook.chaptersMeta?.[prog.chapterIndex]?.title || `Chapter ${prog.chapterIndex + 1}`;
     document.getElementById('continueTitle').textContent = lastBook.title;
     document.getElementById('continueAuthor').textContent = lastBook.author;
     document.getElementById('continueChapter').textContent = chTitle;
-    document.getElementById('continueProgressBar').style.width = `${prog.percent || 0}%`;
-    document.getElementById('continuePercent').textContent = `${prog.percent || 0}%`;
+    document.getElementById('continueProgressBar').style.width = `${prog.finished ? 100 : (prog.percent || 0)}%`;
+    document.getElementById('continuePercent').textContent = prog.finished ? '🏆 Finished' : `${prog.percent || 0}%`;
     const img = document.getElementById('continueCover');
     if (lastBook.coverUrl) { img.src = lastBook.coverUrl; img.classList.remove('hidden'); }
     else img.classList.add('hidden');
@@ -118,6 +122,14 @@ function renderLibrary() {
   const filtered = books.filter(b => {
     if (authorFilter && b.author !== authorFilter) return false;
     if (search && !`${b.title} ${b.author}`.toLowerCase().includes(search)) return false;
+    if (statusFilter) {
+      const prog = pState.progress[b.id];
+      const pct = prog?.percent || 0;
+      const isFinished = Boolean(prog?.finished || pct >= 100);
+      if (statusFilter === 'listening' && !(pct > 0 && !isFinished)) return false;
+      if (statusFilter === 'finished' && !isFinished) return false;
+      if (statusFilter === 'unstarted' && !(pct === 0 && !isFinished)) return false;
+    }
     return true;
   });
 
@@ -127,21 +139,36 @@ function renderLibrary() {
 
   if (filtered.length === 0) {
     grid.innerHTML = '';
+    if (books.length > 0) {
+      empty.querySelector('h3').textContent = 'No books match this filter';
+      empty.querySelector('p').innerHTML = 'Switch Status back to <strong>All Status</strong> or clear your search.';
+    } else {
+      empty.querySelector('h3').textContent = 'Your mobile library is empty';
+      empty.querySelector('p').innerHTML = 'Tap <strong>＋</strong> above to import <strong>.epub</strong>, <strong>.azw3</strong>, <strong>.mobi</strong>, <strong>.docx</strong>, or <strong>.txt</strong> books from your phone — or open <strong>⚙ Settings</strong> for Cloud Sync.';
+    }
     empty.classList.remove('hidden');
     return;
   }
   empty.classList.add('hidden');
 
   grid.innerHTML = filtered.map(b => {
-    const pct = pState.progress[b.id]?.percent || 0;
+    const prog = pState.progress[b.id];
+    const isFinished = Boolean(prog?.finished || (prog?.percent || 0) >= 100);
+    const pct = isFinished ? 100 : (prog?.percent || 0);
+    const topLeftBadge = isFinished
+      ? `<span class="book-finished-badge">🏆 Finished</span>`
+      : `<span class="book-format-badge">${escapeHtml(b.format)}</span>`;
+    const statusLabel = isFinished
+      ? `<span class="book-status-finished">🏆 Finished</span>`
+      : `<span>${pct > 0 ? `${pct}%` : 'New'}</span>`;
     const coverHtml = b.coverUrl
       ? `<img src="${escapeHtml(b.coverUrl)}" alt="${escapeHtml(b.title)}" loading="lazy" />`
       : `<div class="book-cover-placeholder">${escapeHtml(b.title)}</div>`;
     return `
-      <article class="book-card" data-book-id="${escapeHtml(b.id)}">
+      <article class="book-card ${isFinished ? 'is-finished' : ''}" data-book-id="${escapeHtml(b.id)}">
         <div class="book-cover-box">
           ${coverHtml}
-          <span class="book-format-badge">${escapeHtml(b.format)}</span>
+          ${topLeftBadge}
           <button class="book-profile-btn" data-assign-book="${escapeHtml(b.id)}" title="Profiles">👤</button>
           <div class="book-play-overlay">▶</div>
         </div>
@@ -150,7 +177,7 @@ function renderLibrary() {
           <div class="book-author">${escapeHtml(b.author)}</div>
           <div class="book-meta-row">
             <span>${b.totalPages || 1}p • ~${formatMins(b.estimatedMinutes)}</span>
-            <span>${pct > 0 ? `${pct}%` : 'New'}</span>
+            ${statusLabel}
           </div>
           <div class="progress-track"><div class="progress-fill" style="width:${pct}%"></div></div>
         </div>
@@ -191,6 +218,8 @@ async function openBook(bookId, autoPlay = false) {
   } else if (autoPlay && !isPlaying) {
     startPlaybackLoop();
   }
+  updateFinishedButtonUI();
+  updateMediaSession();
 }
 
 function getCurrentChapter() {
@@ -287,6 +316,74 @@ function updatePlayButtons() {
   document.getElementById('playPauseIcon').textContent = icon;
   document.getElementById('miniPlayBtn').textContent = icon;
   document.getElementById('dockPlayBtn').textContent = icon;
+  if ('mediaSession' in navigator) {
+    try {
+      navigator.mediaSession.playbackState = isPlaying ? 'playing' : 'paused';
+    } catch { /* ignore */ }
+  }
+}
+
+function updateFinishedButtonUI() {
+  const btn = document.getElementById('toggleFinishedBtn');
+  if (!btn || !currentBook) return;
+  const prog = getProfileState().progress[currentBook.id];
+  const isFinished = Boolean(prog?.finished || (prog?.percent || 0) >= 100);
+  btn.textContent = isFinished ? '✓🏆' : '🏆';
+  btn.title = isFinished ? 'Unmark Finished' : 'Mark as Finished';
+}
+
+function updateMediaSession() {
+  if (!('mediaSession' in navigator) || !currentBook) return;
+  try {
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title: getCurrentChapter()?.title || currentBook.title,
+      artist: currentBook.author,
+      album: currentBook.title,
+      artwork: currentBook.coverUrl ? [{ src: currentBook.coverUrl, sizes: '512x512', type: 'image/png' }] : []
+    });
+    navigator.mediaSession.setActionHandler('play', () => { if (!isPlaying) startPlaybackLoop(); });
+    navigator.mediaSession.setActionHandler('pause', () => { if (isPlaying) stopPlayback(); });
+    if (stepChunkHandler) {
+      navigator.mediaSession.setActionHandler('previoustrack', () => stepChunkHandler(-1));
+      navigator.mediaSession.setActionHandler('nexttrack', () => stepChunkHandler(1));
+    }
+  } catch { /* ignore */ }
+}
+
+async function markBookFinished(finished = true) {
+  if (!currentBook) return;
+  const ps = getProfileState();
+  const prev = ps.progress[currentBook.id] || { chapterIndex: currentChapterIndex, chunkIndex: currentChunkIndex, percent: 0 };
+  if (finished) {
+    ps.progress[currentBook.id] = {
+      ...prev,
+      percent: 100,
+      finished: true,
+      finishedAt: new Date().toISOString(),
+      lastPlayedAt: new Date().toISOString()
+    };
+  } else {
+    let before = 0;
+    const chIdx = prev.chapterIndex || 0;
+    const ckIdx = prev.chunkIndex || 0;
+    if (currentBookContent?.chapters) {
+      for (let i = 0; i < chIdx && i < currentBookContent.chapters.length; i++) {
+        before += currentBookContent.chapters[i].chunks.length;
+      }
+    }
+    const rawPct = currentBook.totalChunks > 0 ? Math.min(99, Math.round(((before + ckIdx) / currentBook.totalChunks) * 100)) : 0;
+    ps.progress[currentBook.id] = {
+      chapterIndex: chIdx,
+      chunkIndex: ckIdx,
+      percent: rawPct,
+      finished: false,
+      lastPlayedAt: new Date().toISOString()
+    };
+  }
+  await saveProfileState(data.profileState);
+  updateFinishedButtonUI();
+  renderLibrary();
+  cloudSync?.schedulePush();
 }
 
 async function persistProgress() {
@@ -295,9 +392,18 @@ async function persistProgress() {
   for (let i = 0; i < currentChapterIndex; i++) before += currentBookContent.chapters[i].chunks.length;
   const pct = currentBook.totalChunks > 0 ? Math.min(100, Math.round(((before + currentChunkIndex) / currentBook.totalChunks) * 100)) : 0;
   const ps = getProfileState();
-  ps.progress[currentBook.id] = { chapterIndex: currentChapterIndex, chunkIndex: currentChunkIndex, percent: pct, lastPlayedAt: new Date().toISOString() };
+  const prevFinished = Boolean(ps.progress[currentBook.id]?.finished);
+  ps.progress[currentBook.id] = {
+    chapterIndex: currentChapterIndex,
+    chunkIndex: currentChunkIndex,
+    percent: prevFinished ? 100 : pct,
+    finished: prevFinished,
+    ...(prevFinished && ps.progress[currentBook.id]?.finishedAt ? { finishedAt: ps.progress[currentBook.id].finishedAt } : {}),
+    lastPlayedAt: new Date().toISOString()
+  };
   ps.lastBookId = currentBook.id;
   await saveProfileState(data.profileState);
+  cloudSync?.schedulePush();
 }
 
 async function stopPlayback() {
@@ -314,6 +420,7 @@ async function startPlaybackLoop() {
   const myLoop = ++playLoopId;
   isPlaying = true;
   updatePlayButtons();
+  updateMediaSession();
 
   while (myLoop === playLoopId && isPlaying) {
     const chapter = getCurrentChapter();
@@ -363,7 +470,8 @@ async function startPlaybackLoop() {
     } else {
       isPlaying = false;
       updatePlayButtons();
-      showToast('Finished book!');
+      await markBookFinished(true);
+      showToast(`🏆 Finished "${currentBook.title}"!`, 4500);
       break;
     }
   }
@@ -445,6 +553,36 @@ async function boot() {
   updateSettingsUI();
   renderLibrary();
 
+  const setBookSourceTab = (mode) => {
+    const isGoogle = mode === 'google';
+    document.getElementById('sourceTabGoogle')?.classList.toggle('active', isGoogle);
+    document.getElementById('sourceTabLocal')?.classList.toggle('active', !isGoogle);
+    document.getElementById('bookSourceGooglePane')?.classList.toggle('hidden', !isGoogle);
+    document.getElementById('bookSourceLocalPane')?.classList.toggle('hidden', isGoogle);
+  };
+
+  cloudSync = initMobileCloudSync({
+    getData: () => data,
+    onMergedData: () => {
+      updateProfilePill();
+      updateSettingsUI();
+      renderLibrary();
+      updateFinishedButtonUI();
+    },
+    onAuthProviderChange: setBookSourceTab,
+    showToast
+  });
+
+  document.getElementById('sourceTabGoogle')?.addEventListener('click', () => setBookSourceTab('google'));
+  document.getElementById('sourceTabLocal')?.addEventListener('click', () => setBookSourceTab('local'));
+  document.getElementById('chooseLocalBooksBtn')?.addEventListener('click', () => {
+    document.getElementById('importBookInput')?.click();
+  });
+  document.getElementById('cloudSyncBadge')?.addEventListener('click', () => {
+    updateSettingsUI();
+    openModal('settingsModal');
+  });
+
   // Import local files from phone storage
   document.getElementById('importBookInput').addEventListener('change', async (e) => {
     const files = Array.from(e.target.files || []);
@@ -507,6 +645,16 @@ async function boot() {
       loadChapter(currentChapterIndex - 1, 0, isPlaying);
     }
   };
+  stepChunkHandler = stepChunk;
+  document.getElementById('toggleFinishedBtn')?.addEventListener('click', async () => {
+    if (!currentBook) return;
+    const prog = getProfileState().progress[currentBook.id];
+    const currentlyFinished = Boolean(prog?.finished || (prog?.percent || 0) >= 100);
+    await markBookFinished(!currentlyFinished);
+    showToast(!currentlyFinished
+      ? `🏆 Marked "${currentBook.title}" as Finished!`
+      : `↩ Unmarked "${currentBook.title}" as Finished.`);
+  });
   document.getElementById('prevChunkBtn').addEventListener('click', () => stepChunk(-1));
   document.getElementById('nextChunkBtn').addEventListener('click', () => stepChunk(1));
   document.getElementById('miniPrevBtn').addEventListener('click', () => stepChunk(-1));
@@ -560,6 +708,7 @@ async function boot() {
       snippet: (ch.chunks[currentChunkIndex]?.text || '').slice(0, 120)
     });
     await saveProfileState(data.profileState);
+    cloudSync?.schedulePush();
     showToast('🔖 Bookmark saved!');
   });
 
@@ -625,6 +774,7 @@ async function boot() {
   document.getElementById('continuePlayBtn').addEventListener('click', () => { const id = getProfileState().lastBookId; if (id) openBook(id, true); });
   document.getElementById('searchInput').addEventListener('input', renderLibrary);
   document.getElementById('authorFilter').addEventListener('change', renderLibrary);
+  document.getElementById('statusFilter')?.addEventListener('change', renderLibrary);
   window.addEventListener('resize', updateReadDockVisibility);
 
   document.getElementById('bookGrid').addEventListener('click', (e) => {
@@ -733,6 +883,7 @@ async function boot() {
     updateProfilePill();
     closeModal('profilesModal');
     goHome();
+    cloudSync?.schedulePush();
     showToast(`✅ Created "${name}"!`);
   });
   document.getElementById('saveAssignProfilesBtn').addEventListener('click', async () => {
@@ -742,6 +893,7 @@ async function boot() {
     await updateBookMeta(b);
     closeModal('assignBookModal');
     renderLibrary();
+    cloudSync?.schedulePush();
     showToast('✅ Saved book profiles!');
   });
 
@@ -778,6 +930,7 @@ async function boot() {
     await saveSettings(data.settings);
     updateSettingsUI();
     closeModal('settingsModal');
+    cloudSync?.schedulePush();
     showToast('✅ Settings saved!');
   });
   document.getElementById('syncGdriveBtn').addEventListener('click', async () => {

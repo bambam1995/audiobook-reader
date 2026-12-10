@@ -1,7 +1,7 @@
 import { Capacitor, CapacitorHttp } from '@capacitor/core';
 import { parseArrayBufferByName } from './parser.js';
 
-const SUPPORTED_EXTS = ['epub', 'docx', 'txt', 'md'];
+const SUPPORTED_EXTS = ['epub', 'azw3', 'kf8', 'mobi', 'azw', 'prc', 'docx', 'rtf', 'html', 'htm', 'txt', 'md'];
 
 export function extractDriveFolderId(input) {
   const str = String(input || '').trim();
