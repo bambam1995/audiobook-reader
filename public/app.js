@@ -97,7 +97,11 @@
     audioEl.playbackRate = appState.settings.playbackRate || 1.0;
 
     const verEl = document.getElementById('appVersionBadge');
-    if (verEl && appState.appVersion) verEl.textContent = `v${appState.appVersion}`;
+    const settingsVerEl = document.getElementById('settingsVersionBadge');
+    if (appState.appVersion) {
+      if (verEl) verEl.textContent = `v${appState.appVersion}`;
+      if (settingsVerEl) settingsVerEl.textContent = `v${appState.appVersion}`;
+    }
 
     updateProfilePill();
     updateHeaderStatus();
@@ -2277,6 +2281,7 @@
 
     if (updatesBox) {
       updatesBox.classList.remove('hidden');
+      document.getElementById('webUpdatesBox')?.classList.add('hidden');
 
       const loadVersionsList = async () => {
         if (!versionSelect || !versionStatusText) return;
