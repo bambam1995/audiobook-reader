@@ -26,16 +26,26 @@ import {
   onSnapshot
 } from 'https://www.gstatic.com/firebasejs/11.6.0/firebase-firestore.js';
 
+import { Capacitor } from '@capacitor/core';
 import { saveProfiles, saveProfileState, saveSettings, updateBookMeta } from './db.js';
+
+const HOSTNAME = typeof window !== 'undefined' ? window.location.hostname : '';
+const EFFECTIVE_AUTH_DOMAIN = (
+  HOSTNAME === 'audioread-sync-hub.web.app' ||
+  HOSTNAME === 'audioread-sync-hub.firebaseapp.com'
+) ? HOSTNAME : 'audioread-sync-hub.firebaseapp.com';
 
 const FIREBASE_CONFIG = {
   projectId: 'audioread-sync-hub',
   appId: '1:323808775108:web:51aac035c7d6796830b291',
   storageBucket: 'audioread-sync-hub.firebasestorage.app',
   apiKey: 'AIzaSyBZl9PyRql0dD3UA3vm6IF56flOI0SOmxk',
-  authDomain: 'audioread-sync-hub.firebaseapp.com',
+  authDomain: EFFECTIVE_AUTH_DOMAIN,
   messagingSenderId: '323808775108'
 };
+
+const isNativeApp = Capacitor.isNativePlatform();
+const isSameOriginAuth = HOSTNAME === EFFECTIVE_AUTH_DOMAIN;
 
 function normBookSyncKey(title, author) {
   const t = String(title || '').toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -329,17 +339,29 @@ export function initMobileCloudSync({ getData, onMergedData, onAuthProviderChang
         try { unsubscribeSnapshot(); } catch { /* ignore */ }
         unsubscribeSnapshot = null;
       }
-      setStatus('Sign in to sync across Phone, iPad, PC, Mac & Pi', false);
+      setStatus(
+        isNativeApp
+          ? 'Sign in with Email & Password to sync across devices (or use audioread-sync-hub.web.app in Chrome for 1-tap Google Sign-In).'
+          : 'Sign in to sync across Phone, iPad, PC, Mac & Desktop',
+        false
+      );
     }
   });
 
   // Wire UI buttons
+  const googleBtn = document.getElementById('cloudSyncGoogleBtn');
   const emailBox = document.getElementById('cloudSyncEmailBox');
   const toggleBtn = document.getElementById('toggleEmailAuthBtn');
   const emailInput = document.getElementById('cloudSyncEmail');
   const passInput = document.getElementById('cloudSyncPassword');
   const errEl = document.getElementById('cloudSyncError');
   const infoEl = document.getElementById('cloudSyncInfo');
+
+  if (isNativeApp) {
+    googleBtn?.classList.add('hidden');
+    toggleBtn?.classList.add('hidden');
+    emailBox?.classList.remove('hidden');
+  }
 
   const showErr = (msg) => {
     infoEl?.classList.add('hidden');
@@ -364,8 +386,7 @@ export function initMobileCloudSync({ getData, onMergedData, onAuthProviderChang
 
   document.getElementById('cloudSyncGoogleBtn')?.addEventListener('click', async () => {
     showErr('');
-    const isStandaloneIos = window.navigator.standalone === true;
-    if (isStandaloneIos) {
+    if (isSameOriginAuth && window.navigator.standalone === true) {
       showInfo('Redirecting to Google Sign-In...');
       await signInWithRedirect(auth, googleProvider);
       return;
@@ -374,11 +395,16 @@ export function initMobileCloudSync({ getData, onMergedData, onAuthProviderChang
       await signInWithPopup(auth, googleProvider);
     } catch (err) {
       if (err.code === 'auth/popup-blocked' || err.code === 'auth/cancelled-popup-request') {
-        showInfo('Opening Google Sign-In...');
-        try {
-          await signInWithRedirect(auth, googleProvider);
-        } catch (redirErr) {
-          showErr(redirErr.message.replace(/^Firebase:\s*/i, ''));
+        if (isSameOriginAuth) {
+          showInfo('Opening Google Sign-In...');
+          try {
+            await signInWithRedirect(auth, googleProvider);
+          } catch (redirErr) {
+            showErr(redirErr.message.replace(/^Firebase:\s*/i, ''));
+          }
+        } else {
+          emailBox?.classList.remove('hidden');
+          showErr('Popups were blocked — allow popups, sign in via Email below, or open audioread-sync-hub.web.app for 1-tap Google Sign-In.');
         }
       } else if (err.code !== 'auth/popup-closed-by-user') {
         showErr(err.message.replace(/^Firebase:\s*/i, ''));

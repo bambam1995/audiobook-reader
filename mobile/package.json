@@ -1,6 +1,6 @@
 {
   "name": "audioread-mobile",
-  "version": "1.3.6",
+  "version": "1.3.7",
   "private": true,
   "description": "AudioRead Standalone iPhone, iPad & Android Audiobook Reader",
   "type": "module",

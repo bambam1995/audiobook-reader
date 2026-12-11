@@ -294,6 +294,7 @@
         <div class="form-group">
           <label for="engineSelect">Voice Engine</label>
           <select id="engineSelect" class="dark-select full-width">
+            <option value="edge" id="edgeEngineOption">Microsoft Edge Neural — Free AI Voices ($0)</option>
             <option value="device">iPhone / Android On-Device Voices — Free Forever ($0, 100% Offline)</option>
             <option value="gemini">Google Gemini 3.8 TTS — Studio AI Voices (Requires API Key)</option>
           </select>
@@ -304,6 +305,14 @@
             <label for="deviceVoiceSelect">On-Device Voice</label>
             <select id="deviceVoiceSelect" class="dark-select full-width"></select>
             <div class="form-hint">Uses your iPhone, iPad, or Android built-in speech voices — works offline anywhere for $0.</div>
+          </div>
+        </div>
+
+        <div id="edgeVoiceSection" class="hidden">
+          <div class="form-group">
+            <label for="edgeVoiceSelect">Edge Neural Voice</label>
+            <select id="edgeVoiceSelect" class="dark-select full-width"></select>
+            <div class="form-hint">Streams free Microsoft Edge Neural voices directly to your phone and caches clips offline.</div>
           </div>
         </div>
 
@@ -334,9 +343,9 @@
 
         <!-- Cross-Device Cloud Sync (Firebase Auth + Firestore) -->
         <div class="network-box">
-          <div class="eyebrow" style="margin-bottom: 6px;">☁️ CROSS-DEVICE CLOUD SYNC (PHONE • IPAD • PC • MAC • PI)</div>
+          <div class="eyebrow" style="margin-bottom: 6px;">☁️ CROSS-DEVICE CLOUD SYNC (PHONE • IPAD • PC • MAC)</div>
           <div id="cloudSyncStatusText" class="muted-sm" style="margin-bottom: 10px;">
-            Sign in to sync across Phone, iPad, PC, Mac &amp; Pi
+            Sign in to sync across Phone, iPad, PC &amp; Mac
           </div>
 
           <div id="cloudSyncSignedOut">
@@ -404,7 +413,7 @@
 
         <div class="cache-panel">
           <div>
-            <div class="cache-title">On-Device Gemini Audio Cache</div>
+            <div class="cache-title">On-Device Audio Cache</div>
             <div id="cacheCountText" class="muted-sm">0 cached clips</div>
           </div>
           <button id="clearCacheBtn" class="btn-ghost btn-danger-text" type="button">Clear</button>

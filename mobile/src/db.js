@@ -68,7 +68,8 @@ async function txClear(store) {
 }
 
 export const DEFAULT_SETTINGS = {
-  engine: 'device', // 'device' (Offline Free Android/Google TTS) or 'gemini' (Gemini 3.8 TTS)
+  engine: 'device', // 'edge' (Free Edge Neural on Android), 'device' (Offline TTS), or 'gemini' (Gemini 3.8 TTS)
+  edgeVoice: 'en-US-AndrewNeural',
   deviceVoiceIndex: -1,
   deviceVoiceLang: 'en-US',
   geminiApiKey: '',

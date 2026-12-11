@@ -1,6 +1,9 @@
 import { Capacitor } from '@capacitor/core';
 import { TextToSpeech } from '@capacitor-community/text-to-speech';
 import { getCachedAudio, putCachedAudio } from './db.js';
+import { EDGE_VOICES, isNativeEdgeAvailable, synthesizeEdgeNativeBlob } from './edgeNative.js';
+
+export { EDGE_VOICES, isNativeEdgeAvailable };
 
 export const GEMINI_VOICES = [
   { id: 'Charon', name: 'Charon — Informative' },
@@ -19,13 +22,42 @@ const isNative = Capacitor.isNativePlatform();
 let activeAudioEl = null;
 let stopRequested = false;
 
+function formatAndroidVoiceName(v, idx) {
+  const uri = String(v.voiceURI || '');
+  const baseName = v.name || uri || `Voice ${idx + 1}`;
+  const isNetwork = /-network$/i.test(uri) || v.localService === false;
+  const tagMatch = uri.match(/-x-([a-z0-9]+)-(?:local|network)$/i) || uri.match(/^([a-z]{2}-[a-z]{2}-x-[a-z0-9]+)$/i);
+  const code = tagMatch ? tagMatch[1] : '';
+  const mode = isNetwork ? 'HD Network' : 'Offline';
+  const region = /^en-US/i.test(v.lang) ? 'US English' : (/^en-GB/i.test(v.lang) ? 'UK English' : baseName);
+  return code ? `${region} — ${code} (${mode})` : `${baseName} (${v.lang}, ${mode})`;
+}
+
 export async function getDeviceVoices() {
   if (isNative) {
     try {
-      const { voices } = await TextToSpeech.getSupportedVoices();
-      const mapped = (voices || [])
-        .map((v, idx) => ({ index: idx, name: v.name || v.voiceURI || `Voice ${idx + 1}`, lang: v.lang || 'en-US' }))
-        .filter(v => /^en/i.test(v.lang));
+      let voices = [];
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const res = await TextToSpeech.getSupportedVoices();
+        voices = res?.voices || [];
+        if (voices.length > 0) break;
+        await new Promise(r => setTimeout(r, 400));
+      }
+      const mapped = voices
+        .map((v, idx) => ({
+          index: idx,
+          name: formatAndroidVoiceName(v, idx),
+          lang: v.lang || 'en-US',
+          localService: v.localService !== false
+        }))
+        .filter(v => /^en/i.test(v.lang))
+        .sort((a, b) => {
+          const aUs = /^en-US/i.test(a.lang) ? 0 : 1;
+          const bUs = /^en-US/i.test(b.lang) ? 0 : 1;
+          if (aUs !== bUs) return aUs - bUs;
+          if (a.localService !== b.localService) return a.localService ? -1 : 1;
+          return a.name.localeCompare(b.name);
+        });
       return mapped.length > 0 ? mapped : [{ index: -1, name: 'System Default English Voice', lang: 'en-US' }];
     } catch {
       return [{ index: -1, name: 'System Default English Voice', lang: 'en-US' }];
@@ -198,15 +230,11 @@ async function generateGeminiWavBlob(text, settings) {
   return blob;
 }
 
-async function speakWithGemini(text, settings) {
-  stopRequested = false;
-  const blob = await generateGeminiWavBlob(text, settings);
-  if (stopRequested) return false;
-
+function playAudioBlob(blob, playbackRate = 1.0) {
   return new Promise((resolve, reject) => {
     const audio = new Audio(URL.createObjectURL(blob));
     audio.setAttribute('playsinline', '');
-    audio.playbackRate = settings.playbackRate || 1.0;
+    audio.playbackRate = playbackRate || 1.0;
     activeAudioEl = audio;
     audio.onended = () => {
       URL.revokeObjectURL(audio.src);
@@ -221,8 +249,26 @@ async function speakWithGemini(text, settings) {
   });
 }
 
+async function speakWithGemini(text, settings) {
+  stopRequested = false;
+  const blob = await generateGeminiWavBlob(text, settings);
+  if (stopRequested) return false;
+  return playAudioBlob(blob, settings.playbackRate || 1.0);
+}
+
+async function speakWithEdgeNative(text, settings) {
+  stopRequested = false;
+  const blob = await synthesizeEdgeNativeBlob(text, settings.edgeVoice || 'en-US-AndrewNeural');
+  if (stopRequested) return false;
+  return playAudioBlob(blob, settings.playbackRate || 1.0);
+}
+
 export async function speakPassage(text, settings) {
-  if ((settings.engine || 'device') === 'gemini') {
+  const engine = settings.engine || 'device';
+  if (engine === 'edge' && isNativeEdgeAvailable()) {
+    return speakWithEdgeNative(text, settings);
+  }
+  if (engine === 'gemini') {
     return speakWithGemini(text, settings);
   }
   return speakWithDevice(text, settings);

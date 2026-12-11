@@ -12,7 +12,7 @@ import {
   getAudioCacheCount
 } from './db.js';
 import { parseLocalFile, escapeHtml } from './parser.js';
-import { getDeviceVoices, speakPassage, stopSpeaking, GEMINI_VOICES } from './tts.js';
+import { getDeviceVoices, speakPassage, stopSpeaking, GEMINI_VOICES, EDGE_VOICES, isNativeEdgeAvailable } from './tts.js';
 import { syncGoogleDriveOnPhone } from './cloudSync.js';
 import { initMobileCloudSync } from './firebaseSync.js';
 
@@ -433,6 +433,10 @@ async function startPlaybackLoop() {
     if (data.settings.engine === 'gemini') {
       document.getElementById('ttsStatusText').textContent = `Generating Gemini voice (${data.settings.geminiVoice})...`;
       document.getElementById('ttsStatusBar').classList.remove('hidden');
+    } else if (data.settings.engine === 'edge' && isNativeEdgeAvailable()) {
+      const edgeShort = String(data.settings.edgeVoice || 'en-US-AndrewNeural').replace(/^en-[A-Z]{2}-/, '').replace(/Neural$/, '');
+      document.getElementById('ttsStatusText').textContent = `Streaming Edge voice (${edgeShort})...`;
+      document.getElementById('ttsStatusBar').classList.remove('hidden');
     }
 
     try {
@@ -520,15 +524,36 @@ function updateSleepBtn() {
   }
 }
 
+function toggleMobileEngineSections(engine) {
+  document.getElementById('deviceVoiceSection')?.classList.toggle('hidden', engine !== 'device');
+  document.getElementById('edgeVoiceSection')?.classList.toggle('hidden', engine !== 'edge');
+  document.getElementById('geminiVoiceSection')?.classList.toggle('hidden', engine !== 'gemini');
+}
+
 function updateSettingsUI() {
   const s = data.settings;
-  document.getElementById('engineSelect').value = s.engine || 'device';
-  document.getElementById('deviceVoiceSection').classList.toggle('hidden', s.engine === 'gemini');
-  document.getElementById('geminiVoiceSection').classList.toggle('hidden', s.engine !== 'gemini');
+  const canEdge = isNativeEdgeAvailable();
+  const edgeOpt = document.getElementById('edgeEngineOption');
+  if (edgeOpt) {
+    edgeOpt.classList.toggle('hidden', !canEdge);
+    edgeOpt.disabled = !canEdge;
+  }
+
+  let activeEngine = s.engine || 'device';
+  if (activeEngine === 'edge' && !canEdge) activeEngine = 'device';
+
+  document.getElementById('engineSelect').value = activeEngine;
+  toggleMobileEngineSections(activeEngine);
 
   const dvSel = document.getElementById('deviceVoiceSelect');
   dvSel.innerHTML = `<option value="-1">System Default English Voice</option>` +
     deviceVoices.map(v => `<option value="${v.index}" ${v.index === s.deviceVoiceIndex ? 'selected' : ''}>${escapeHtml(v.name)}</option>`).join('');
+
+  const evSel = document.getElementById('edgeVoiceSelect');
+  if (evSel) {
+    evSel.innerHTML = EDGE_VOICES
+      .map(v => `<option value="${v.id}" ${v.id === (s.edgeVoice || 'en-US-AndrewNeural') ? 'selected' : ''}>${escapeHtml(v.name)}</option>`).join('');
+  }
 
   document.getElementById('geminiKeyInput').value = s.geminiApiKey || '';
   document.getElementById('geminiModelSelect').value = s.geminiModel || 'gemini-3.8-flash-tts';
@@ -536,7 +561,16 @@ function updateSettingsUI() {
     .map(v => `<option value="${v.id}" ${v.id === s.geminiVoice ? 'selected' : ''}>${escapeHtml(v.name)}</option>`).join('');
   document.getElementById('googleDriveUrlInput').value = s.googleDriveUrl || '';
   document.getElementById('speedBtn').textContent = `${(s.playbackRate || 1).toFixed(2).replace(/\.00$/, '.0')}x`;
-  document.getElementById('voiceQuickBtn').textContent = s.engine === 'gemini' ? `🎙 ${s.geminiVoice}` : '🎙 Offline';
+
+  const quickBtn = document.getElementById('voiceQuickBtn');
+  if (activeEngine === 'edge') {
+    const edgeShort = String(s.edgeVoice || 'en-US-AndrewNeural').replace(/^en-[A-Z]{2}-/, '').replace(/Neural$/, '');
+    quickBtn.textContent = `🎙 ${edgeShort}`;
+  } else if (activeEngine === 'gemini') {
+    quickBtn.textContent = `🎙 ${s.geminiVoice}`;
+  } else {
+    quickBtn.textContent = '🎙 Offline';
+  }
 
   getAudioCacheCount().then(c => {
     document.getElementById('cacheCountText').textContent = `${c} cached clips`;
@@ -898,31 +932,43 @@ async function boot() {
   });
 
   // Settings Modal
-  document.getElementById('openSettingsBtn').addEventListener('click', () => { updateSettingsUI(); openModal('settingsModal'); });
-  document.getElementById('voiceQuickBtn').addEventListener('click', () => { updateSettingsUI(); openModal('settingsModal'); });
+  const openSettingsWithFreshVoices = async () => {
+    deviceVoices = await getDeviceVoices();
+    updateSettingsUI();
+    openModal('settingsModal');
+  };
+  document.getElementById('openSettingsBtn').addEventListener('click', openSettingsWithFreshVoices);
+  document.getElementById('voiceQuickBtn').addEventListener('click', openSettingsWithFreshVoices);
   document.getElementById('engineSelect').addEventListener('change', (e) => {
-    document.getElementById('deviceVoiceSection').classList.toggle('hidden', e.target.value === 'gemini');
-    document.getElementById('geminiVoiceSection').classList.toggle('hidden', e.target.value !== 'gemini');
+    toggleMobileEngineSections(e.target.value);
   });
   document.getElementById('testVoiceBtn').addEventListener('click', async () => {
+    const chosenIdx = parseInt(document.getElementById('deviceVoiceSelect').value, 10);
+    const chosenVoiceObj = deviceVoices.find(v => v.index === chosenIdx);
     const tmpSettings = {
       ...data.settings,
       engine: document.getElementById('engineSelect').value,
-      deviceVoiceIndex: parseInt(document.getElementById('deviceVoiceSelect').value, 10),
+      edgeVoice: document.getElementById('edgeVoiceSelect')?.value || 'en-US-AndrewNeural',
+      deviceVoiceIndex: chosenIdx,
+      deviceVoiceLang: chosenVoiceObj?.lang || 'en-US',
       geminiApiKey: document.getElementById('geminiKeyInput').value.trim(),
       geminiModel: document.getElementById('geminiModelSelect').value,
       geminiVoice: document.getElementById('geminiVoiceSelect').value
     };
     try {
       await stopSpeaking();
-      await speakPassage('Hello! Your standalone AudioRead mobile library is ready for offline listening.', tmpSettings);
+      await speakPassage('Hello! Your standalone AudioRead mobile library is ready for listening.', tmpSettings);
     } catch (err) {
       showToast(err.message, 4500);
     }
   });
   document.getElementById('saveSettingsBtn').addEventListener('click', async () => {
+    const chosenIdx = parseInt(document.getElementById('deviceVoiceSelect').value, 10);
+    const chosenVoiceObj = deviceVoices.find(v => v.index === chosenIdx);
     data.settings.engine = document.getElementById('engineSelect').value;
-    data.settings.deviceVoiceIndex = parseInt(document.getElementById('deviceVoiceSelect').value, 10);
+    data.settings.edgeVoice = document.getElementById('edgeVoiceSelect')?.value || 'en-US-AndrewNeural';
+    data.settings.deviceVoiceIndex = chosenIdx;
+    data.settings.deviceVoiceLang = chosenVoiceObj?.lang || 'en-US';
     data.settings.geminiApiKey = document.getElementById('geminiKeyInput').value.trim();
     data.settings.geminiModel = document.getElementById('geminiModelSelect').value;
     data.settings.geminiVoice = document.getElementById('geminiVoiceSelect').value;
