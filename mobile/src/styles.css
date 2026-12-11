@@ -1360,35 +1360,97 @@ button, a, .book-card, .chunk-item {
     -webkit-tap-highlight-color: transparent;
   }
   .topbar {
-    padding: calc(10px + env(safe-area-inset-top, 0px)) 12px 10px;
-    gap: 8px;
+    padding: calc(8px + env(safe-area-inset-top, 0px)) 10px 8px;
+    gap: 6px;
   }
-  .brand-icon { width: 34px; height: 34px; font-size: 1.05rem; border-radius: 10px; }
+  .brand {
+    gap: 8px;
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+  .brand-icon {
+    width: 34px;
+    height: 34px;
+    flex-shrink: 0;
+    font-size: 1.05rem;
+    border-radius: 10px;
+  }
+  .brand-text {
+    min-width: 0;
+    overflow: hidden;
+  }
   .brand-title-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.version-badge {
-  font-size: 0.7rem;
-  font-weight: 600;
-  color: var(--muted);
-  background: rgba(148, 163, 184, 0.12);
-  border: 1px solid rgba(148, 163, 184, 0.2);
-  padding: 2px 7px;
-  border-radius: 999px;
-  letter-spacing: 0.02em;
-}
-.version-badge:empty {
-  display: none;
-}
-
-.brand-text h1 { font-size: 0.95rem; }
-  .brand-sub, .icon-btn .btn-label, .nav-label { display: none; }
-  .pill-btn { padding: 6px 10px; font-size: 0.74rem; max-width: 140px; }
-  .pill-btn span:last-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .icon-btn { width: 38px; height: 38px; padding: 0; justify-content: center; font-size: 1rem; }
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 1px;
+  }
+  .brand-text h1 {
+    font-size: 0.94rem;
+    line-height: 1.1;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 100%;
+  }
+  .brand .version-badge {
+    font-size: 0.65rem;
+    font-weight: 600;
+    color: var(--muted);
+    background: transparent;
+    border: none;
+    padding: 0;
+    border-radius: 0;
+    line-height: 1.1;
+    letter-spacing: 0.02em;
+  }
+  .brand-sub,
+  .icon-btn .btn-label,
+  .pill-btn .btn-label,
+  .nav-label {
+    display: none;
+  }
+  .topbar-actions {
+    gap: 5px;
+    flex-shrink: 0;
+  }
+  .pill-btn {
+    height: 36px;
+    padding: 0 9px;
+    gap: 4px;
+    font-size: 0.75rem;
+    line-height: 1;
+    flex-shrink: 0;
+  }
+  #cloudSyncBadge,
+  #appUpdateBtn {
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    justify-content: center;
+    font-size: 0.95rem;
+  }
+  .profile-pill {
+    max-width: 104px;
+  }
+  #activeProfileName {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
+  }
+  .profile-pill .caret {
+    flex-shrink: 0;
+  }
+  .icon-btn {
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    justify-content: center;
+    font-size: 1rem;
+    line-height: 1;
+    flex-shrink: 0;
+  }
 
   .view { padding: 12px 12px calc(110px + env(safe-area-inset-bottom, 0px)); }
 
@@ -1417,8 +1479,38 @@ button, a, .book-card, .chunk-item {
   .book-title { font-size: 0.86rem; }
 
   /* Audible-style Mobile Player */
-  .player-nav { margin-bottom: 12px; gap: 6px; }
-  .player-nav .btn-ghost { padding: 7px 10px; font-size: 0.84rem; }
+  .player-nav {
+    margin-bottom: 12px;
+    gap: 6px;
+  }
+  .player-nav #backToLibraryBtn {
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 1.05rem;
+    flex-shrink: 0;
+  }
+  .mode-tab {
+    padding: 5px 10px;
+    font-size: 0.76rem;
+    white-space: nowrap;
+  }
+  .player-nav-right {
+    gap: 4px;
+    flex-shrink: 0;
+  }
+  .player-nav-right .btn-ghost {
+    width: 34px;
+    height: 34px;
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 0.92rem;
+  }
   .player-card {
     padding: 18px 16px;
     border-radius: 16px;

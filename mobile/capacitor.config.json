@@ -5,6 +5,10 @@
   "server": {
     "androidScheme": "https"
   },
+  "android": {
+    "adjustMarginsForEdgeToEdge": "auto",
+    "backgroundColor": "#0b0f19"
+  },
   "plugins": {
     "CapacitorHttp": {
       "enabled": true
