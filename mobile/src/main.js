@@ -15,6 +15,7 @@ import { parseLocalFile, escapeHtml } from './parser.js';
 import { getDeviceVoices, speakPassage, stopSpeaking, GEMINI_VOICES, EDGE_VOICES, isNativeEdgeAvailable } from './tts.js';
 import { syncGoogleDriveOnPhone } from './cloudSync.js';
 import { initMobileCloudSync } from './firebaseSync.js';
+import { initMobileAppUpdater } from './appUpdater.js';
 
 let data = null;
 let cloudSync = null;
@@ -605,6 +606,14 @@ async function boot() {
     },
     onAuthProviderChange: setBookSourceTab,
     showToast
+  });
+
+  initMobileAppUpdater({
+    showToast,
+    openSettingsModal: () => {
+      updateSettingsUI();
+      openModal('settingsModal');
+    }
   });
 
   document.getElementById('sourceTabGoogle')?.addEventListener('click', () => setBookSourceTab('google'));

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'audioread-pwa-v3';
+const CACHE_NAME = 'audioread-pwa-v4';
 const CORE_ASSETS = ['./', './index.html', './manifest.json', './icon-180.png', './icon-512.png', './icon.svg'];
 
 self.addEventListener('install', (event) => {

@@ -19,12 +19,19 @@
       <div class="brand" id="brandHomeBtn">
         <div class="brand-icon">🎧</div>
         <div class="brand-text">
-          <h1>AudioRead</h1>
+          <div class="brand-title-row">
+            <h1>AudioRead</h1>
+            <span id="mobileVersionBadge" class="version-badge"></span>
+          </div>
           <span class="brand-sub">Standalone iPhone, iPad &amp; Android Reader</span>
         </div>
       </div>
 
       <div class="topbar-actions">
+        <button id="appUpdateBtn" class="pill-btn update-pill hidden" title="A new Android update is available">
+          <span>⬆</span>
+          <span id="appUpdateText" class="btn-label">Update</span>
+        </button>
         <button id="cloudSyncBadge" class="pill-btn pill-ok hidden" title="Cloud Sync Active">
           <span>☁️</span>
           <span class="btn-label">Synced</span>
@@ -408,6 +415,30 @@
               📂 Choose Books from Device
             </button>
             <div class="form-hint" style="margin-top:6px;">Import .epub, .azw3, .mobi, .docx, .rtf, .html, or .txt files straight from Files or iCloud Drive.</div>
+          </div>
+        </div>
+
+        <!-- App Updates & Version Selector -->
+        <div id="mobileUpdateBox" class="network-box">
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:6px;">
+            <div class="eyebrow" style="margin:0;">📱 APP UPDATES &amp; VERSION</div>
+            <button id="mobileCheckUpdateBtn" class="btn-secondary-sm" type="button">↻ Check Now</button>
+          </div>
+          <div id="mobileUpdateStatus" class="muted-sm">Checking version...</div>
+
+          <div id="mobileAndroidUpdateControls" class="hidden" style="margin-top:10px;">
+            <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+              <select id="mobileVersionSelect" class="dark-select" style="flex:1; min-width:150px;"></select>
+              <button id="mobileInstallUpdateBtn" class="btn-primary" type="button" style="white-space:nowrap;">
+                Install Selected
+              </button>
+            </div>
+            <div id="mobileUpdateProgressWrap" class="hidden" style="margin-top:10px;">
+              <div class="progress-track">
+                <div id="mobileUpdateProgressBar" class="progress-fill" style="width: 0%"></div>
+              </div>
+              <div id="mobileUpdateProgressText" class="muted-sm" style="margin-top:4px;">Preparing download...</div>
+            </div>
           </div>
         </div>
 

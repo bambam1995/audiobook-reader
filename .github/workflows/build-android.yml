@@ -36,12 +36,26 @@ jobs:
           npm run build
           npx cap sync android
 
-      - name: Build Android Debug APK (sideload-ready)
+      - name: Build Android APK (Release-signed if keystore secret is configured)
         working-directory: mobile/android
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASS: ${{ secrets.ANDROID_KEY_PASS }}
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug
-          cp app/build/outputs/apk/debug/app-debug.apk ../../AudioRead-Android.apk
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > /tmp/audioread-release.keystore
+            export ANDROID_KEYSTORE_PATH=/tmp/audioread-release.keystore
+            ./gradlew assembleRelease
+            rm -f /tmp/audioread-release.keystore
+            cp app/build/outputs/apk/release/app-release.apk ../../AudioRead-Android.apk
+          else
+            echo "::warning::ANDROID_KEYSTORE_BASE64 secret is not configured; falling back to debug APK with ephemeral signing key (prevents in-place Android upgrades)."
+            ./gradlew assembleDebug
+            cp app/build/outputs/apk/debug/app-debug.apk ../../AudioRead-Android.apk
+          fi
 
       - name: Upload Android APK Artifact
         uses: actions/upload-artifact@v4

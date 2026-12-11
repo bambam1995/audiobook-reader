@@ -8,6 +8,10 @@ mobile/android/build/
 mobile/android/app/build/
 mobile/android/local.properties
 *.apk
+*.keystore
+*.jks
+*.p12
+*.pem
 
 # User data, ebooks, covers, audio cache, and saved API keys
 data/
