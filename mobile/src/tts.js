@@ -1,7 +1,7 @@
 import { Capacitor } from '@capacitor/core';
 import { TextToSpeech } from '@capacitor-community/text-to-speech';
 import { getCachedAudio, putCachedAudio } from './db.js';
-import { EDGE_VOICES, isNativeEdgeAvailable, synthesizeEdgeNativeBlob } from './edgeNative.js';
+import { EDGE_VOICES, getEdgeCacheKey, isNativeEdgeAvailable, synthesizeEdgeNativeBlob } from './edgeNative.js';
 
 export { EDGE_VOICES, isNativeEdgeAvailable };
 
@@ -261,6 +261,40 @@ async function speakWithEdgeNative(text, settings) {
   const blob = await synthesizeEdgeNativeBlob(text, settings.edgeVoice || 'en-US-AndrewNeural');
   if (stopRequested) return false;
   return playAudioBlob(blob, settings.playbackRate || 1.0);
+}
+
+export function canPregenerateAudio(settings) {
+  return Boolean((settings?.engine === 'edge' && isNativeEdgeAvailable()) || settings?.engine === 'gemini');
+}
+
+export async function getPassageCacheKey(text, settings) {
+  if (settings?.engine === 'edge') {
+    return getEdgeCacheKey(text, settings.edgeVoice || 'en-US-AndrewNeural');
+  }
+  if (settings?.engine === 'gemini') {
+    return `gem|${settings.geminiModel}|${settings.geminiVoice}|${settings.geminiStyle}|${text.slice(0, 80)}|${text.length}`;
+  }
+  return null;
+}
+
+export async function pregenPassage(text, settings) {
+  const engine = settings?.engine || 'device';
+  if (engine === 'edge') {
+    if (!isNativeEdgeAvailable()) {
+      throw new Error('Microsoft Edge Neural native plugin is only available in the Android app.');
+    }
+    const key = await getPassageCacheKey(text, settings);
+    if (key && await getCachedAudio(key)) return 'cached';
+    await synthesizeEdgeNativeBlob(text, settings.edgeVoice || 'en-US-AndrewNeural');
+    return 'generated';
+  }
+  if (engine === 'gemini') {
+    const key = await getPassageCacheKey(text, settings);
+    if (key && await getCachedAudio(key)) return 'cached';
+    await generateGeminiWavBlob(text, settings);
+    return 'generated';
+  }
+  throw new Error('On-Device voices already play instantly offline. Switch to Microsoft Edge Neural or Gemini TTS in Settings to pre-generate AI audio.');
 }
 
 export async function speakPassage(text, settings) {

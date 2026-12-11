@@ -12,7 +12,8 @@ import {
   getAudioCacheCount
 } from './db.js';
 import { parseLocalFile, escapeHtml } from './parser.js';
-import { getDeviceVoices, speakPassage, stopSpeaking, GEMINI_VOICES, EDGE_VOICES, isNativeEdgeAvailable } from './tts.js';
+import { getDeviceVoices, speakPassage, stopSpeaking, GEMINI_VOICES, EDGE_VOICES, isNativeEdgeAvailable, canPregenerateAudio, pregenPassage } from './tts.js';
+import { getBookCacheStats, isPregenRunning, runPregenTasks, stopPregen } from './pregen.js';
 import { syncGoogleDriveOnPhone } from './cloudSync.js';
 import { initMobileCloudSync } from './firebaseSync.js';
 import { initMobileAppUpdater } from './appUpdater.js';
@@ -221,6 +222,7 @@ async function openBook(bookId, autoPlay = false) {
   }
   updateFinishedButtonUI();
   updateMediaSession();
+  refreshPregenStatsUI();
 }
 
 function getCurrentChapter() {
@@ -242,6 +244,7 @@ function loadChapter(chIdx, chunkIdx = 0, autoPlay = false) {
 
   renderTranscript();
   updatePassageUI();
+  refreshPregenStatsUI();
 
   if (autoPlay) startPlaybackLoop();
   else stopPlayback();
@@ -441,6 +444,14 @@ async function startPlaybackLoop() {
     }
 
     try {
+      if (canPregenerateAudio(data.settings)) {
+        const next1 = chapter.chunks[currentChunkIndex + 1]?.text;
+        if (next1) pregenPassage(next1, data.settings).catch(() => {});
+        if (data.settings.engine === 'edge') {
+          const next2 = chapter.chunks[currentChunkIndex + 2]?.text;
+          if (next2) pregenPassage(next2, data.settings).catch(() => {});
+        }
+      }
       const completed = await speakPassage(chunk.text, data.settings);
       document.getElementById('ttsStatusBar').classList.add('hidden');
       if (!completed || myLoop !== playLoopId) break;
@@ -575,6 +586,161 @@ function updateSettingsUI() {
 
   getAudioCacheCount().then(c => {
     document.getElementById('cacheCountText').textContent = `${c} cached clips`;
+  });
+}
+
+async function ensurePregenEngineReady() {
+  if (canPregenerateAudio(data.settings)) return true;
+  if (isNativeEdgeAvailable()) {
+    const ok = confirm('On-Device voices already play instantly offline. Switch Voice Engine to free Microsoft Edge Neural AI voices so you can pre-generate audiobook audio?');
+    if (!ok) return false;
+    data.settings.engine = 'edge';
+    await saveSettings(data.settings);
+    updateSettingsUI();
+    cloudSync?.schedulePush();
+    return true;
+  }
+  showToast('On-Device voices already play offline. Use the Android app (Edge Neural) or add a Gemini API Key in Settings to pre-generate AI audio.', 5200);
+  return false;
+}
+
+let statsRefreshSeq = 0;
+async function refreshPregenStatsUI() {
+  const statsEl = document.getElementById('pregenStatsText');
+  if (!statsEl || !currentBookContent) return;
+  const seq = ++statsRefreshSeq;
+  if (!canPregenerateAudio(data.settings)) {
+    statsEl.textContent = isNativeEdgeAvailable()
+      ? 'Tap ⚡ Chapter or Full Book to build Edge Neural audio'
+      : 'On-Device voice • plays offline (or add Gemini key)';
+    return;
+  }
+  const stats = await getBookCacheStats(currentBookContent, currentChapterIndex, data.settings);
+  if (seq !== statsRefreshSeq || !stats.supported) return;
+  if (stats.bookTotal > 0 && stats.bookCached >= stats.bookTotal) {
+    statsEl.textContent = `🏆 Full book cached offline (${stats.bookCached}/${stats.bookTotal} clips)`;
+  } else {
+    statsEl.textContent = `Ch. ${currentChapterIndex + 1}: ${stats.chCached}/${stats.chTotal} • Book: ${stats.bookCached}/${stats.bookTotal} cached`;
+  }
+}
+
+function setPregenButtonsBusy(busy) {
+  const chBtn = document.getElementById('pregenChapterBtn');
+  const bkBtn = document.getElementById('pregenBookBtn');
+  const allBtn = document.getElementById('pregenAllBooksBtn');
+  const stopAllBtn = document.getElementById('stopAllPregenBtn');
+  const wrap = document.getElementById('pregenProgressWrap');
+  const cacheStatus = document.getElementById('cachePregenStatus');
+
+  if (chBtn) chBtn.disabled = busy;
+  if (bkBtn) bkBtn.disabled = busy;
+  if (allBtn) allBtn.disabled = busy;
+  stopAllBtn?.classList.toggle('hidden', !busy);
+  wrap?.classList.toggle('hidden', !busy);
+  cacheStatus?.classList.toggle('hidden', !busy);
+}
+
+async function executePregenJob({ tasks, label, emptyMessage }) {
+  if (isPregenRunning()) {
+    showToast('Audio generation is already running. Tap Stop first.');
+    return;
+  }
+  if (!(await ensurePregenEngineReady())) return;
+  if (!tasks.length) {
+    showToast(emptyMessage || 'Nothing to generate.');
+    return;
+  }
+
+  setPregenButtonsBusy(true);
+  const barEl = document.getElementById('pregenProgressBar');
+  const labelEl = document.getElementById('pregenStatusLabel');
+  const cacheStatusEl = document.getElementById('cachePregenStatus');
+  if (barEl) barEl.style.width = '0%';
+  if (labelEl) labelEl.textContent = `Preparing ${label}...`;
+  if (cacheStatusEl) cacheStatusEl.textContent = `⏳ Preparing ${label}...`;
+
+  try {
+    await runPregenTasks({
+      tasks,
+      label,
+      settings: data.settings,
+      onProgress: (p) => {
+        if (barEl) barEl.style.width = `${p.percent}%`;
+        const msg = `${p.label}: ${p.done}/${p.total} (${p.percent}%)${p.failed ? ` • ${p.failed} err` : ''}`;
+        if (labelEl) labelEl.textContent = msg;
+        if (cacheStatusEl) cacheStatusEl.textContent = `⏳ ${msg}`;
+      },
+      onComplete: (res) => {
+        setPregenButtonsBusy(false);
+        updateSettingsUI();
+        refreshPregenStatsUI();
+        if (res.stoppedOnError) {
+          showToast(`Stopped: ${res.stoppedOnError}`, 5200);
+        } else if (res.aborted) {
+          showToast(`Stopped (${res.generated} new, ${res.skipped} cached).`, 3800);
+        } else if (res.generated === 0 && res.skipped > 0) {
+          showToast(`✅ Already 100% cached (${res.skipped} clips ready offline)!`, 3600);
+        } else {
+          showToast(`⚡ Cached ${res.generated} new clips (${res.skipped} already cached)!`, 4500);
+        }
+      }
+    });
+  } catch (err) {
+    setPregenButtonsBusy(false);
+    showToast(err.message || 'Audio generation failed.', 4500);
+  }
+}
+
+async function startChapterPregen(chIdx = currentChapterIndex) {
+  if (!currentBook || !currentBookContent) return;
+  const ch = currentBookContent.chapters?.[chIdx];
+  if (!ch) return;
+  const tasks = (ch.chunks || []).map(c => ({
+    text: c.text,
+    chapterTitle: ch.title,
+    bookTitle: currentBook.title
+  }));
+  await executePregenJob({
+    tasks,
+    label: `Ch. ${chIdx + 1}`,
+    emptyMessage: 'This chapter has no readable text.'
+  });
+}
+
+async function startBookPregen() {
+  if (!currentBook || !currentBookContent) return;
+  const tasks = [];
+  for (const ch of currentBookContent.chapters || []) {
+    for (const c of ch.chunks || []) {
+      tasks.push({ text: c.text, chapterTitle: ch.title, bookTitle: currentBook.title });
+    }
+  }
+  await executePregenJob({
+    tasks,
+    label: currentBook.title.slice(0, 22),
+    emptyMessage: 'This book has no readable text.'
+  });
+}
+
+async function startAllBooksPregen() {
+  const books = getBooksForProfile();
+  if (!books.length) {
+    showToast('Import at least one book first.');
+    return;
+  }
+  const tasks = [];
+  for (const b of books) {
+    const content = await getBookContent(b.id);
+    for (const ch of content?.chapters || []) {
+      for (const c of ch.chunks || []) {
+        tasks.push({ text: c.text, chapterTitle: ch.title, bookTitle: b.title });
+      }
+    }
+  }
+  await executePregenJob({
+    tasks,
+    label: 'All Books',
+    emptyMessage: 'No readable passages found in your library.'
   });
 }
 
@@ -838,14 +1004,37 @@ async function boot() {
   });
 
   // Chapters & Bookmarks
-  const openChModal = () => {
+  const openChModal = async () => {
     if (!currentBook) return;
-    document.getElementById('chaptersList').innerHTML = (currentBook.chaptersMeta || []).map(ch => `
+    let stats = null;
+    try {
+      stats = await getBookCacheStats(currentBookContent, currentChapterIndex, data.settings);
+    } catch {
+      stats = null;
+    }
+    document.getElementById('chaptersList').innerHTML = (currentBook.chaptersMeta || []).map(ch => {
+      const st = stats?.supported ? stats.perChapter?.[ch.index] : null;
+      const isReady = st && st.total > 0 && st.cached >= st.total;
+      const badgeHtml = st
+        ? `<span class="ch-cache-badge ${isReady ? 'ready' : ''}">${isReady ? '⚡ Ready' : `${st.cached}/${st.total}`}</span>`
+        : '';
+      const pregenBtnHtml = isReady
+        ? ''
+        : `<button type="button" class="ch-pregen-btn" data-pregen-ch="${ch.index}" title="Generate chapter audio">⚡</button>`;
+      return `
       <div class="drawer-item ${ch.index === currentChapterIndex ? 'active' : ''}" data-jump-ch="${ch.index}">
-        <div><div class="drawer-item-title">${escapeHtml(ch.title)}</div><div class="drawer-item-sub">p. ${ch.startPage || 1}–${ch.endPage || 1} • ~${formatMins(ch.estimatedMinutes)}</div></div>
-        <span>›</span>
+        <div style="min-width:0;">
+          <div class="drawer-item-title">${escapeHtml(ch.title)}</div>
+          <div class="drawer-item-sub">p. ${ch.startPage || 1}–${ch.endPage || 1} • ~${formatMins(ch.estimatedMinutes)}</div>
+        </div>
+        <div class="drawer-item-actions">
+          ${badgeHtml}
+          ${pregenBtnHtml}
+          <span>›</span>
+        </div>
       </div>
-    `).join('');
+    `;
+    }).join('');
     const bms = getProfileState().bookmarks[currentBook.id] || [];
     document.getElementById('bookmarksList').innerHTML = bms.length
       ? bms.map(bm => `<div class="drawer-item" data-bm-ch="${bm.chapterIndex}" data-bm-ck="${bm.chunkIndex}"><div><div class="drawer-item-title">${escapeHtml(bm.chapterTitle)}</div><div class="drawer-item-sub">"${escapeHtml(bm.snippet)}..."</div></div></div>`).join('')
@@ -861,6 +1050,14 @@ async function boot() {
     document.getElementById(btn.dataset.tab).classList.add('active');
   }));
   document.getElementById('chaptersList').addEventListener('click', (e) => {
+    const pgBtn = e.target.closest('[data-pregen-ch]');
+    if (pgBtn) {
+      e.stopPropagation();
+      const chIdx = parseInt(pgBtn.dataset.pregenCh, 10);
+      closeModal('chaptersModal');
+      startChapterPregen(chIdx);
+      return;
+    }
     const it = e.target.closest('[data-jump-ch]');
     if (!it) return;
     closeModal('chaptersModal');
@@ -984,6 +1181,7 @@ async function boot() {
     data.settings.googleDriveUrl = document.getElementById('googleDriveUrlInput').value.trim();
     await saveSettings(data.settings);
     updateSettingsUI();
+    refreshPregenStatsUI();
     closeModal('settingsModal');
     cloudSync?.schedulePush();
     showToast('✅ Settings saved!');
@@ -1006,9 +1204,16 @@ async function boot() {
       showToast(err.message, 5000);
     }
   });
+  document.getElementById('pregenChapterBtn')?.addEventListener('click', () => startChapterPregen(currentChapterIndex));
+  document.getElementById('pregenBookBtn')?.addEventListener('click', () => startBookPregen());
+  document.getElementById('cancelPregenBtn')?.addEventListener('click', () => { stopPregen(); showToast('Stopping generation...'); });
+  document.getElementById('pregenAllBooksBtn')?.addEventListener('click', () => startAllBooksPregen());
+  document.getElementById('stopAllPregenBtn')?.addEventListener('click', () => { stopPregen(); showToast('Stopping generation...'); });
+
   document.getElementById('clearCacheBtn').addEventListener('click', async () => {
     await clearAudioCache();
     updateSettingsUI();
+    refreshPregenStatsUI();
     showToast('Audio cache cleared.');
   });
 

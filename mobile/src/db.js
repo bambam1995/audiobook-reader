@@ -152,3 +152,12 @@ export async function getAudioCacheCount() {
     req.onerror = () => resolve(0);
   });
 }
+
+export async function getCachedAudioKeys() {
+  const db = await openDb();
+  return new Promise((resolve) => {
+    const req = db.transaction('audioCache', 'readonly').objectStore('audioCache').getAllKeys();
+    req.onsuccess = () => resolve(new Set(req.result || []));
+    req.onerror = () => resolve(new Set());
+  });
+}

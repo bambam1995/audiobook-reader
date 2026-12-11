@@ -828,13 +828,18 @@ button, a, .book-card, .chunk-item {
   background: var(--bg-elevated);
   border: 1px solid var(--border);
   border-radius: 12px;
-  padding: 12px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+}
+.pregen-meta {
+  min-width: 0;
+  flex: 1 1 auto;
 }
 .pregen-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
   flex-wrap: wrap;
 }
 .pregen-btn-group {
@@ -1223,6 +1228,37 @@ button, a, .book-card, .chunk-item {
 .drawer-item.active { border-color: var(--accent); background: rgba(245, 158, 11, 0.12); }
 .drawer-item-title { font-size: 0.88rem; font-weight: 600; }
 .drawer-item-sub { font-size: 0.76rem; color: var(--muted); margin-top: 2px; }
+.drawer-item-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.ch-cache-badge {
+  font-size: 0.68rem;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.14);
+  color: var(--muted);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  white-space: nowrap;
+}
+.ch-cache-badge.ready {
+  background: rgba(16, 185, 129, 0.16);
+  color: #6ee7b7;
+  border-color: rgba(16, 185, 129, 0.4);
+}
+.ch-pregen-btn {
+  padding: 4px 8px;
+  border-radius: 8px;
+  background: rgba(56, 189, 248, 0.14);
+  color: var(--sky);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  font-size: 0.74rem;
+  font-weight: 700;
+}
+.ch-pregen-btn:hover { background: rgba(56, 189, 248, 0.26); }
 
 /* Toast */
 .toast {

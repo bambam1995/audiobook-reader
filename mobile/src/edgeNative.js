@@ -146,13 +146,19 @@ async function computeCacheKey(voice, text) {
   return `edge|${voice}|${toUpperHex(digest).slice(0, 24)}`;
 }
 
+export async function getEdgeCacheKey(rawText, voice = 'en-US-AndrewNeural') {
+  const cleanText = sanitizeForEdge(rawText);
+  const chosenVoice = String(voice || 'en-US-AndrewNeural').replace('MultilingualNeural', 'Neural');
+  return computeCacheKey(chosenVoice, cleanText);
+}
+
 export async function synthesizeEdgeNativeBlob(rawText, voice = 'en-US-AndrewNeural') {
   if (!isNativeEdgeAvailable()) {
     throw new Error('Microsoft Edge Neural native plugin is only available in the Android app.');
   }
   const cleanText = sanitizeForEdge(rawText);
   const chosenVoice = String(voice || 'en-US-AndrewNeural').replace('MultilingualNeural', 'Neural');
-  const cacheKey = await computeCacheKey(chosenVoice, cleanText);
+  const cacheKey = await getEdgeCacheKey(rawText, voice);
 
   const cached = await getCachedAudio(cacheKey);
   if (cached) return cached;
